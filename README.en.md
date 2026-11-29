@@ -176,7 +176,7 @@ Six groups on top, and every page fits one screen in both orientations — no pa
 | Group | What is inside |
 |---|---|
 | Appearance | Portrait · Landscape (rotate right) · Landscape (rotate left) · UI theme▸ · Portrait layout▸ · Landscape layout▸ · Copy portrait layout to landscape · Restore default layout |
-| Location & weather | City▸ · Time zone▸ · Detect my location (by IP) · Weather service▸ · Refresh weather now |
+| Location & weather | City▸ (81 built-in + **any custom city you add**) · Detect my location (by IP) · Device time zone▸ · Weather service▸ · Refresh weather now |
 | Content | Countdown▸ · To-dos▸ |
 | Display & power | Show dashboard while asleep (screensaver) · Footer gesture hints · Relayout · Power saving▸ |
 | Language | Follow KOReader · 中文 · English |
@@ -207,10 +207,14 @@ The first countdown you add is pinned automatically; only one can be pinned. Fin
 
 ## 🌍 Outside China
 
-The list holds 34 cities in China (municipalities, provincial capitals, Hong Kong / Macao / Taiwan) and
-47 major cities overseas, plus a third "Custom cities" group for places you add yourself. Pick "Cities
-in China" or "Overseas cities" first; China then has three groups, and overseas splits into Asia, Europe,
-North America, South America, Oceania and Africa. The interface itself is bilingual.
+34 cities in China (municipalities, provincial capitals, Hong Kong / Macao / Taiwan) and 47 overseas —
+**plus custom cities: any place not on the list can be added yourself.** The picker has three top-level
+groups: "Cities in China", "Overseas cities" and "Custom cities". China then has three sub-groups, and
+overseas splits into Asia, Europe, North America, South America, Oceania and Africa. The interface
+itself is bilingual.
+
+Menu path and coordinate fallback are in the first item below. A city changes the weather source only,
+never the clock.
 
 - **Add a city that is not listed**: menu → "Location & weather → City → Custom cities → Add a city".
   Type a name and the board looks up its coordinates online; if several places share the name, pick from
@@ -296,6 +300,33 @@ More, including exact log strings: [DEVELOPMENT.md](DEVELOPMENT.md) (Chinese).
 ## 🗑️ Uninstalling
 
 Delete the `koreader/plugins/dashboard.koplugin` folder. The plugin writes no startup entries, does not touch the Kindle framework, and modifies no system files.
+
+---
+
+## 📜 Changelog
+
+### v3.4 – v3.10 · Layout
+
+- Removed "Today's actions"; countdown moved to two columns with a centre divider, and the left-column type was reduced by 20%
+- Portrait boxes A and B now share the same height (258du each, box C 148du) and the same pool of 12 widgets — any widget fits in either box
+- Added compact layouts for the month calendar and 7-day forecast; all Chinese and English previews regenerated
+
+### v3.11 – v3.17 · Custom cities
+
+- Added Open-Meteo geocoding: type a city name to look up its coordinates, with manual latitude/longitude fallback (see "Outside China")
+- Custom-city menu, candidate list for duplicate names, and a bilingual "looking up cities" hint
+- Fixed two on-device failures: the TouchMenu candidate page crashing back to the bookshelf when it lacked `icon/callback`, and a freeze from the virtual keyboard's flash when tapping "Add a city"
+- Stub tests and static checks cover candidates, empty results, lookup failures, out-of-range coordinates and illegal `align` values
+
+### v3.18 · Air-detail display
+
+- An illegal `align="left"` on `HorizontalGroup` makes the whole row invisible (on the device: only the AQI number showed, all six detail cells blank); changed to the valid `"top"`
+- Same fix applied to the lunar-label and sexagenary rows, with a static check to prevent regressions
+
+### Since then
+
+- v3.19: listed on App Store, with in-device install and update checks; bilingual install instructions added to both READMEs
+- v3.20: `_meta.lua` gained `name` / `version` to fix a false plugin-name clash during App Store install; both READMEs converted to plain Markdown to fix incomplete rendering inside App Store
 
 ---
 
