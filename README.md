@@ -6,32 +6,19 @@
 
 > Kindle 休眠后本来只显示一张书封，或一句 Sleep。换掉它，那块 300 ppi 的墨水屏就不再闲置。
 
-<p align="center">
-  <img src="https://img.shields.io/github/v/release/winrich/dashboard.koplugin?label=version&color=blue" alt="Version">
-  <img src="https://img.shields.io/badge/KOReader-plugin-blueviolet.svg" alt="KOReader plugin">
-  <img src="https://img.shields.io/badge/Kindle-jailbroken-lightgrey.svg" alt="Jailbroken Kindle">
-  <img src="https://img.shields.io/badge/dependencies-none-brightgreen.svg" alt="No dependencies">
-  <img src="https://img.shields.io/badge/languages-zh%20%7C%20en-orange.svg" alt="中文 / English">
-</p>
+![Version](https://img.shields.io/github/v/release/winrich/dashboard.koplugin?label=version&color=blue)
+![KOReader plugin](https://img.shields.io/badge/KOReader-plugin-blueviolet.svg)
+![Jailbroken Kindle](https://img.shields.io/badge/Kindle-jailbroken-lightgrey.svg)
+![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen.svg)
+![中文 / English](https://img.shields.io/badge/languages-zh%20%7C%20en-orange.svg)
 
-<p align="center">
-  <a href="https://github.com/winrich/dashboard.koplugin" target="_blank">
-    <img src="https://img.shields.io/github/stars/winrich/dashboard.koplugin?style=social" alt="GitHub stars">
-  </a>
-  <a href="https://github.com/winrich/dashboard.koplugin/commits/master" target="_blank">
-    <img src="https://img.shields.io/github/last-commit/winrich/dashboard.koplugin" alt="Last commit">
-  </a>
-  <img src="https://img.shields.io/github/repo-size/winrich/dashboard.koplugin" alt="Repo size">
-</p>
+[![GitHub stars](https://img.shields.io/github/stars/winrich/dashboard.koplugin?style=social)](https://github.com/winrich/dashboard.koplugin)
+[![Last commit](https://img.shields.io/github/last-commit/winrich/dashboard.koplugin)](https://github.com/winrich/dashboard.koplugin/commits/master)
+![Repo size](https://img.shields.io/github/repo-size/winrich/dashboard.koplugin)
 
-<table align="center">
-  <tr>
-    <td align="center"><b>🧩 16 种组件</b><br/><sub>上中下三格随意拼</sub></td>
-    <td align="center"><b>🌍 81 城 · 43 时区</b><br/><sub>国内 34 · 海外 47</sub></td>
-    <td align="center"><b>⏱️ 5 分钟</b><br/><sub>时钟默认跳一次</sub></td>
-    <td align="center"><b>⚡ 0.45 秒</b><br/><sub>一次整屏刷完，不反白</sub></td>
-  </tr>
-</table>
+| 🧩 16 种组件 | 🌍 81 城 · 43 时区 | ⏱️ 5 分钟 | ⚡ 0.45 秒 |
+|---|---|---|---|
+| 上中下三格随意拼 | 国内 34 · 海外 47 | 时钟默认跳一次 | 一次整屏刷完，不反白 |
 
 > ⭐ **如果这台 Kindle 因此少落了几层灰，请给个 Star。**
 
@@ -83,19 +70,17 @@ flowchart LR
 
 ## 🖼️ 长什么样
 
-<p align="center">
-  <img src="preview/portrait.png" width="230" alt="竖屏看板">
-  &nbsp;&nbsp;&nbsp;
-  <img src="preview/landscape.png" width="410" alt="横屏看板">
-</p>
+![竖屏看板](preview/portrait.png)
 
-<p align="center"><sub>按设备像素渲染的示意图，真机是 300 ppi 电子墨水屏，观感更接近印刷品。这里是默认的「浅灰卡片风」，换成「报纸黑白风」见下一节</sub></p>
+![横屏看板](preview/landscape.png)
+
+*按设备像素渲染的示意图，真机是 300 ppi 电子墨水屏，观感更接近印刷品。这里是默认的「浅灰卡片风」，换成「报纸黑白风」见下一节*
 
 同一台机器可以排成很多种样子：
 
-<p align="center"><img src="preview/overview.png" width="520" alt="四种排法"></p>
+![四种排法](preview/overview.png)
 
-<p align="center"><sub>从左到右、从上到下：时钟与农历 · 时钟与月历 · 空气与日月 · 倒数日与待办</sub></p>
+*从左到右、从上到下：时钟与农历 · 时钟与月历 · 空气与日月 · 倒数日与待办*
 
 ---
 
@@ -300,12 +285,10 @@ Kindle 上没有好用的中文输入法，所以日期一律点选，名字能�
 
 如果你觉得本项目对你有帮助，可以自愿赞赏支持开发者。赞赏纯属自愿，不提供任何额外服务、不保证优先维护，项目永久开源免费。
 
-<p align="center"><img src="assets/wechat-reward.jpg" width="240" alt="微信赞赏码"></p>
+![微信赞赏码](assets/wechat-reward.jpg)
 
 ---
 
-<p align="center">
-  ⭐ <b>如果这个项目对你有帮助，请给个 Star 支持一下。</b> ⭐
-</p>
+⭐ **如果这个项目对你有帮助，请给个 Star 支持一下。** ⭐
 
-<p align="center"><sub>想改代码、看版式尺寸与算法实现、跑验证：见 <a href="DEVELOPMENT.md">DEVELOPMENT.md</a></sub></p>
+*想改代码、看版式尺寸与算法实现、跑验证：见 [DEVELOPMENT.md](DEVELOPMENT.md)*

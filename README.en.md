@@ -6,32 +6,19 @@
 
 > A sleeping Kindle usually shows one book cover, or a plain "Sleep". Replace it, and that 300 ppi e-ink panel stops sitting idle.
 
-<p align="center">
-  <img src="https://img.shields.io/github/v/release/winrich/dashboard.koplugin?label=version&color=blue" alt="Version">
-  <img src="https://img.shields.io/badge/KOReader-plugin-blueviolet.svg" alt="KOReader plugin">
-  <img src="https://img.shields.io/badge/Kindle-jailbroken-lightgrey.svg" alt="Jailbroken Kindle">
-  <img src="https://img.shields.io/badge/dependencies-none-brightgreen.svg" alt="No dependencies">
-  <img src="https://img.shields.io/badge/languages-zh%20%7C%20en-orange.svg" alt="中文 / English">
-</p>
+![Version](https://img.shields.io/github/v/release/winrich/dashboard.koplugin?label=version&color=blue)
+![KOReader plugin](https://img.shields.io/badge/KOReader-plugin-blueviolet.svg)
+![Jailbroken Kindle](https://img.shields.io/badge/Kindle-jailbroken-lightgrey.svg)
+![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen.svg)
+![中文 / English](https://img.shields.io/badge/languages-zh%20%7C%20en-orange.svg)
 
-<p align="center">
-  <a href="https://github.com/winrich/dashboard.koplugin" target="_blank">
-    <img src="https://img.shields.io/github/stars/winrich/dashboard.koplugin?style=social" alt="GitHub stars">
-  </a>
-  <a href="https://github.com/winrich/dashboard.koplugin/commits/master" target="_blank">
-    <img src="https://img.shields.io/github/last-commit/winrich/dashboard.koplugin" alt="Last commit">
-  </a>
-  <img src="https://img.shields.io/github/repo-size/winrich/dashboard.koplugin" alt="Repo size">
-</p>
+[![GitHub stars](https://img.shields.io/github/stars/winrich/dashboard.koplugin?style=social)](https://github.com/winrich/dashboard.koplugin)
+[![Last commit](https://img.shields.io/github/last-commit/winrich/dashboard.koplugin)](https://github.com/winrich/dashboard.koplugin/commits/master)
+![Repo size](https://img.shields.io/github/repo-size/winrich/dashboard.koplugin)
 
-<table align="center">
-  <tr>
-    <td align="center"><b>🧩 16 widgets</b><br/><sub>three boxes, mix freely</sub></td>
-    <td align="center"><b>🌍 81 cities · 43 zones</b><br/><sub>34 in China · 47 overseas</sub></td>
-    <td align="center"><b>⏱️ 5 minutes</b><br/><sub>default clock step</sub></td>
-    <td align="center"><b>⚡ 0.45 s</b><br/><sub>one full-screen pass, no inversion</sub></td>
-  </tr>
-</table>
+| 🧩 16 widgets | 🌍 81 cities · 43 zones | ⏱️ 5 minutes | ⚡ 0.45 s |
+|---|---|---|---|
+| three boxes, mix freely | 34 in China · 47 overseas | default clock step | one full-screen pass, no inversion |
 
 > ⭐ **If this keeps a little less dust off your Kindle, please give it a star.**
 
@@ -84,19 +71,17 @@ their own arrangement, switchable under Appearance in the menu.
 
 ## 🖼️ What it looks like
 
-<p align="center">
-  <img src="preview/en/portrait-1.png" width="230" alt="Portrait dashboard">
-  &nbsp;&nbsp;&nbsp;
-  <img src="preview/en/landscape-1.png" width="410" alt="Landscape dashboard">
-</p>
+![Portrait dashboard](preview/en/portrait-1.png)
 
-<p align="center"><sub>Rendered at exact device pixel size — these are not photos. The real panel is 300 ppi e-ink, closer to print. Shown in the default Card grey theme; Newsprint is covered in the next section.</sub></p>
+![Landscape dashboard](preview/en/landscape-1.png)
+
+*Rendered at exact device pixel size — these are not photos. The real panel is 300 ppi e-ink, closer to print. Shown in the default Card grey theme; Newsprint is covered in the next section.*
 
 The same machine can be arranged in many ways:
 
-<p align="center"><img src="preview/en/overview.png" width="520" alt="Four layouts"></p>
+![Four layouts](preview/en/overview.png)
 
-<p align="center"><sub>Left to right, top to bottom: clock and lunar · clock and month · air and sun/moon · countdown and to-do</sub></p>
+*Left to right, top to bottom: clock and lunar · clock and month · air and sun/moon · countdown and to-do*
 
 ---
 
@@ -318,12 +303,10 @@ Delete the `koreader/plugins/dashboard.koplugin` folder. The plugin writes no st
 
 If you find this project helpful, you are welcome to voluntarily tip the developer. Tipping is entirely voluntary: it comes with no extra services and no guarantee of priority maintenance. The project stays permanently open source and free.
 
-<p align="center"><img src="assets/wechat-reward.jpg" width="240" alt="WeChat reward QR code"></p>
+![WeChat reward QR code](assets/wechat-reward.jpg)
 
 ---
 
-<p align="center">
-  ⭐ <b>If this project helps you, please give it a star.</b> ⭐
-</p>
+⭐ **If this project helps you, please give it a star.** ⭐
 
-<p align="center"><sub>To read or modify the code, check layout metrics and algorithms, or reproduce the verification: see <a href="DEVELOPMENT.md">DEVELOPMENT.md</a> (Chinese)</sub></p>
+*To read or modify the code, check layout metrics and algorithms, or reproduce the verification: see [DEVELOPMENT.md](DEVELOPMENT.md) (Chinese)*
