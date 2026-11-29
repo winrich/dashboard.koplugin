@@ -138,6 +138,20 @@ local EN = {
     ["显示与省电"] = "Display & power",
     ["国内城市"] = "Cities in China",
     ["海外城市"] = "Overseas cities",
+    -- 自定义城市（内置 81 城之外，用户自己加的；坐标来自地理编码或手填）
+    ["自定义城市"] = "Custom cities",
+    ["添加城市"] = "Add a city",
+    ["添加自定义城市"] = "Add a custom city",
+    ["手动输入坐标"] = "Enter coordinates manually",
+    ["名字不能为空"] = "Name cannot be empty",
+    ["已有同名城市，换一个名字"] = "That name already exists; use another one",
+    ["查询失败：%s"] = "Lookup failed: %s",
+    ["没找到这个城市，可以手动输入坐标"] = "No match; you can enter the coordinates manually",
+    ["都不是，手动输入坐标"] = "None of these, enter coordinates manually",
+    ["格式或坐标范围不对，请照示例重写"] = "Bad format or out-of-range coordinates; follow the example",
+    ["已添加城市 %s"] = "Added city %s",
+    ["已删除城市 %s"] = "Removed city %s",
+    ["删除城市 %s？"] = "Delete city %s?",
     -- 省电设置
     ["省电设置"] = "Power saving",
     ["时钟刷新"] = "Clock refresh",
@@ -185,6 +199,7 @@ local EN = {
     ["清除设备内录入"] = "Clear stored credentials",
     ["测试连接"] = "Test connection",
     ["正在连接和风天气…"] = "Connecting to QWeather…",
+    ["正在查询城市清单，请稍后…"] = "Looking up cities, please wait…",
     ["填写 API Host"] = "Enter API Host",
     ["填写 API Key"] = "Enter API Key",
     ["和风天气 API Host"] = "QWeather API Host",
@@ -261,10 +276,6 @@ local EN = {
     -- 23 days ago），由下面的 relDays()/preDays() 直接出整句，不靠这两条拼。
     ["倒数日"] = "Countdown",
     ["待办"] = "To-do",
-    -- v2.53：B 区新默认组件。英文不能直译成 "Today action"，
-    -- 那在英语里不成词；用 "Today"（本意就是「今天这一屏要做的事」）。
-    ["今日行动"] = "Today",
-    ["另有"] = "plus",
     ["页脚手势提示"] = "Footer gesture hints",
     ["待办事项"] = "To-dos",
     ["置顶"] = "Pinned",

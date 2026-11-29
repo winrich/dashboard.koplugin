@@ -22,6 +22,7 @@ kindle-dashboard/
 │  ├─ dashboard_i18n.lua        中英文案表（键为中文原文）
 │  ├─ dashboard_cities.lua      81 个城市坐标 + 43 个时区 + 夏令时规则
 │  ├─ dashboard_geo.lua         按 IP 粗略定位（仅菜单里主动触发）
+│  ├─ dashboard_geocode.lua     按名字查经纬度（仅添加自定义城市时触发）
 │  ├─ _meta.lua                 插件元信息
 │  └─ icons/                    12 个单色天气图标；ui/ 下是界面图标（见 gen_ui_icons.py）
 ├─ preview/                     预览图；en/ 下是英文版，_review/ 下是审核用图
@@ -71,13 +72,14 @@ python tools/secret_check.py --history  # 审计全部历史（慢，改完历�
 
 | 方向 | 版式 | A 区 | B 区 | C 区 |
 |---|---|---|---|---|
-| 竖屏（H > W） | 仪表盘 | 920×407 | 920×505 | 920×232 |
+| 竖屏（H > W） | 仪表盘 | 258du ≈ 460px（等高） | 258du ≈ 460px（等高） | 148du ≈ 264px |
 | 横屏（W ≥ H） | 上下分区 | 1276×294 | 630×553 | 593×553 |
 
 - **尺寸基准：短边 600 px = 1 倍。** KPW3 短边 1072（1.787 倍），竖横屏共用同一倍率，
   旋转时字号的物理大小不变。
 - 盒子高度固定，内容居中。装不下按 `1 → 0.94 → 0.88 → 0.82 → 0.76` 逐档缩字号，不裁切。
 - 每区可选组件受白名单约束（横屏 C 只有 593 宽，放整月日历会贴死两边），越界配置回落默认。
+  **竖屏 A/B 自 v3.17 起等高同宽，备选集合有意保持一致（各 12 个组件）**；竖屏 C 与横屏各区仍单独限定。
 - **左右滑动切换方向**：Kindle 没有重力感应，机器横过来像素方向不会变，所以切换时会真的
   旋转 framebuffer（`Screen:setRotationMode`，与阅读界面「旋转 90°」同一套），退出看板时转回。
   若某个固件转不动，会退化成「只换排版、不转屏」并提示一句。
@@ -175,27 +177,27 @@ python tools/secret_check.py --history  # 审计全部历史（慢，改完历�
     重排后的结果顶上去。
   「`noop` 也要刷」这条是上机才发现的：桩件里 `Screen:setRotationMode` 是真的改 rotation，
   永远走 `"event"`，抓不到这个分支。
-- 月历默认在横屏 B 区：周一起始、跨月补位（灰字）、今天反白、节气日带点。竖屏 B 区也能装，
+- 月历默认在横屏 B 区：周一起始、跨月补位（灰字）、今天反白、节气日带点。竖屏 A/B 都能装，
   格宽按盒宽自适应。
 
 ### 15 个组件
 
 | 组件 | 竖屏 | 横屏 | 图形元素 | 说明 |
 |---|---|---|---|---|
-| 时钟与天气 | A | A | 天气 PNG 图标、数字本身 | 大时钟 + 右侧天气块（默认） |
-| 大字时钟 | A | A | 数字本身 | 只有时钟与日期，不依赖天气数据 |
-| 纯天气 | A | A | 大天气 PNG 图标 | 大图标 + 温度 + 现象 + 高低温 |
+| 时钟与天气 | A、B | A | 天气 PNG 图标、数字本身 | 大时钟 + 右侧天气块（竖屏 A 默认） |
+| 大字时钟 | A、B | A | 数字本身 | 只有时钟与日期，不依赖天气数据 |
+| 纯天气 | A、B | A | 大天气 PNG 图标 | 大图标 + 温度 + 现象 + 高低温 |
 | 今日+三日 | A、B | A | 每列一枚天气图标 | 左边今日大块，右边三列预报 |
 | 一周预报 | A、B | A、B | 每行 / 每列一枚天气图标 | 竖屏逐行 7 行，横屏矮盒排成 7 列 |
 | 在读卡 | A、B、C | C | 封面图 + 进度条 | 封面 + 书名 / 作者 / 进度 |
-| 日月 | B、C | B、C | 日出日落地平线、月牙 | 日出 / 日落 / 月相三列 |
-| 空气明细 | B | B、C | 刻度盘 + 六条比例条 | AQI 大字 + 等级·首要 + 六项浓度 |
+| 日月 | A、B、C | B、C | 日出日落地平线、月牙 | 日出 / 日落 / 月相三列 |
+| 空气明细 | A、B | B、C | 刻度盘 + 六条比例条 | AQI 大字 + 等级·首要 + 六项浓度 |
 | 电量网络 | C | C | 电池壳体 + WiFi 三段弧 | 电量百分比 + WiFi 状态 |
 | 倒数日 | A、B、C | B、C | 大字天数 | 置顶事件大字位 + 最多三条 |
 | 待办 | A、B、C | B、C | 勾选框 + 分段进度 | 今日待办，完成的置灰 |
-| 农历与节气 | B | B、C | 节气进度条 | 农历月日 + 干支生肖 + 节气进度 |
+| 农历与节气 | A、B | B、C | 节气进度条 | 农历月日 + 干支生肖 + 节气进度 |
 | 三格状态 | C | C | 水滴 / 风 / 刻度盘 | 湿度 / 风力 / AQI |
-| 月历 | B | B | 今日反白块 + 节气点 | 整月网格 |
+| 月历 | A、B | B | 今日反白块 + 节气点 | 整月网格 |
 | 侧栏三合一 | — | C | 节气进度框条 | 农历 + 节气 + 天文与空气，横屏右栏专用 |
 
 组件只缩字号、不改宽度；宽度也做检查（英文月相名是中文的三倍多，装不下先退字号再折行）。
@@ -210,7 +212,7 @@ python tools/secret_check.py --history  # 审计全部历史（慢，改完历�
 | `Icon` | main.lua | 24×24 设计栅格，`size/24 = 1u`；线宽 `max(3, 2.1u)`；只认线段 `l` / 圆弧 `a` / 实心圆 `o` / 矩形 `r` |
 | `ICON` 库 | main.lua | `drop` 湿度、`wind` 风力、`gauge` AQI（指针按 value/max 转）、`wifi`（`lit` 亮 1~3 段 + `slash` 斜杠）、`sun`、`horizon` 日出日落、`moon` 月相 |
 | `Meter` | 空气明细 | 底轨 `0xDD` + 填充 `0x33`；满量程取 GB 3095-2012 二级限值，条长 = 离超标还有多远 |
-| `TickStrip` | 待办 / 今日行动 | 段数 = 今日条数，第几段填黑 = 完成几项；超过 6 段退回「3/12」文字 |
+| `TickStrip` | 待办 | 段数 = 今日条数，第几段填黑 = 完成几项；超过 6 段退回「3/12」文字 |
 | `BatteryGauge` | 顶栏 / 电量网络 | 壳体 + 正极触点 + 按比例填充；充电时整体反白 |
 | `CheckBox` | 待办 | 16du 方框；勾选是实心 + 两笔反白对勾 |
 
@@ -559,12 +561,13 @@ v2.61 起额外带出 `partial_md5_checksum`（认书用）与 `summary.modified
 
 ### 默认分区（v2.62）
 
-v2.62 把横屏 C 区默认从「侧栏三合一」换成「在读卡」，`ZONE_DEFAULT` 现在这么写
+v3.7 删掉「今日行动」组件后，B 区默认改成「倒数日」；v2.62 把横屏 C 区默认
+从「侧栏三合一」换成「在读卡」，`ZONE_DEFAULT` 现在这么写
 （竖屏 C 区默认仍是「三格状态」，没动）：
 
 ```lua
-portrait  = { A = "clock_weather", B = "today_actions", C = "stats_cells" },
-landscape = { A = "clock_weather", B = "today_actions", C = "reading_now" },
+portrait  = { A = "clock_weather", B = "countdown", C = "stats_cells" },
+landscape = { A = "clock_weather", B = "countdown", C = "reading_now" },
 ```
 
 横屏 C 是 726×526 的盒子，正好走「上封面 + 下三栏」那一档，是在读卡三种版式里
@@ -819,6 +822,10 @@ API Host 在「设置」页，API Key 在「项目管理 → 凭据」）。凭�
 - **IP 定位**：`dashboard_geo.lua` 请求 `ip-api.com`（免注册，免费版仅 http），
   取回经纬度与 IANA 时区后交给 `CityData.nearest()` 选最近城市。只在菜单里点「自动检测」
   时发一次请求，缓存、不参与天气刷新；失败只弹提示，不动已有设置。
+- **自定义城市**：`dashboard_geocode.lua` 请求 Open-Meteo 的 geocoding 接口（免 Key，
+  与降级天气源同厂），按名字取回最多 10 个候选（含经纬度、国家码、IANA 时区）。
+  候选由用户点选，查不到可改为手填 `名称,纬度,经度`；坐标存 `G_reader_settings`
+  的 `dashboard_custom_cities`，`getCity()` 内置优先、再查这里。只在添加时联网。
 - **额度**：免费订阅 5 万次/月；本插件每天约 48 次刷新 × 3 个接口 ≈ 4300 次/月。
 - **降级**：和风拿不到数据（没配凭据、凭据失效、超时、解压失败）时自动改走 Open-Meteo
   （免凭据、明文 JSON），WMO 现象代码映射成和风编号以复用同一套图标。页脚会显示降级来源。
@@ -846,11 +853,11 @@ python tools/audit_align.py    # 对齐审计（读 preview/ 下的图，不用�
 
 | 项目 | 结果 |
 |---|---|
-| 语法 | 十一个 Lua 源文件全部通过 `load` |
+| 语法 | 十二个 Lua 源文件全部通过 `load` |
 | 农历 / 节气 | 2020–2035 抽样 1948 个日期、2021–2034 抽样 341 个日期，与 Python 参考实现完全一致 |
 | 月相 | 与和风 10 天逐日 10/10 一致；7 个食相锚点偏差 0.03°~0.13°；400 天自洽无异常 |
 | 接口 | 真实凭据实测三接口 HTTP 200、响应确为 gzip；桩件比对解压后逐字段一致 |
-| 组件装盒 | 竖屏 23 + 横屏 21 组合全部装进盒内，最小档无溢出；宽度同时断言 |
+| 组件装盒 | 竖屏 29 + 横屏 20 组合全部装进盒内，最小档无溢出；宽度同时断言 |
 | 四边留白 | 逐元素检查最终帧像素位置，竖屏左右 26 / 上下 29，横屏 26 / 27 |
 | 手势 | 五个触摸区注册；上划退出、顶部下滑弹菜单、左右滑切版式互不抢 |
 | 点按展开 | 绘制时记录盒坐标；命中返回 `true` 弹列表，点空白返回 `false` |
@@ -944,3 +951,24 @@ python tools/make_grid.py           # 四宫格 → preview/overview.png
 本插件不修改任何系统文件、不写启动项、不动 Kindle 框架。
 
 改动前建议把旧目录改名留档（`dashboard.koplugin.bak_日期`），验证新目录能加载后再删。
+
+---
+
+## 发布与上架
+
+事实上的插件市场是社区的 [appstore.koplugin](https://github.com/omer-faruq/appstore.koplugin)；
+KOReader 本身没有审核型官方商店，App Store 靠 GitHub topic 发现插件、靠提交 SHA 判断更新。
+
+- 仓库 About → Topics 加 `koreader-plugin`（只改仓库名不够，topic 才是搜索入口）。
+- 版本号唯一出处是 `dashboard.koplugin/main.lua` 的 `DASHBOARD_VERSION`，改完打同名 tag
+  （如 `v3.19`）。App Store 自身不读这个常量，它比较的是远端提交 SHA。
+- `python tools/package.py` 生成 `dist/dashboard.koplugin.zip`；`dashboard_config.local.lua`
+  无条件排除，产物可以直接公开。Release 挂这个 zip 和 changelog，便于人工下载与回滚。
+- 上架前依次跑：`verify_lua.py`、`run_stub.py`、`i18n_check.py`、`moon_check.py`、
+  `secret_check.py`、`package.py`，再出中英预览图确认版面。
+- 设备端验证：Tools → App Store → Refresh cache → 搜 `winrich` → Install → 完全退出并重启
+  KOReader → 菜单「使用说明 vX.YZ」确认装的是哪一版。
+- 匿名 GitHub API 约 10 次/分钟，频繁刷新会限流；classic PAT（`public_repo`）写进
+  `appstore_configuration.lua` 可提高额度，fine-grained token 不被搜索 API 接受。**token 绝不入库。**
+- 更新检测是手动点「Check all updates」，没有开机自动更新，不要向用户承诺无人工干预升级。
+- `koreader/contrib` 以 git submodule 收录上游仓库，是可选的曝光渠道，不提供升级能力。

@@ -35,6 +35,7 @@ SYNTAX_FILES = [
     f"{PLUGIN_DIR}/dashboard_agenda.lua",
     f"{PLUGIN_DIR}/dashboard_config.lua",
     f"{PLUGIN_DIR}/dashboard_geo.lua",
+    f"{PLUGIN_DIR}/dashboard_geocode.lua",
 ]
 
 # 含真实凭据、被 .gitignore 排除。git clone 下来没有它是正常状态，

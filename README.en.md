@@ -119,7 +119,7 @@ The reverse does not work: **never black background with white type**. Black↔w
 
 ---
 
-## 🧩 Three boxes, sixteen things
+## 🧩 Three boxes, fifteen things
 
 Portrait and landscape are both three boxes (top / middle / bottom), each taking one item from a list:
 
@@ -129,28 +129,32 @@ Portrait and landscape are both three boxes (top / middle / bottom), each taking
 | Big clock | Time only, at maximum size |
 | Lunar and solar term | Month 10 Day 4 · Year of the Horse · day 6 of Start of Winter · 10 days to Minor Snow |
 | Now reading | Cover, title, author, progress — it remembers where you stopped |
-| Today | Countdowns and to-dos on one card; the day at a glance |
 | Countdown | The pinned date as a big "18 days to go", plus three more below |
 | To-do | Today's list; finished items get a tick and turn grey |
 | Weather set | Big weather, today + 3 days, 7-day forecast, air quality detail, sun and moon |
 | Status set | Humidity / wind / AQI row, battery and WiFi, month calendar |
 | Side column | Landscape right-hand column, stacked: lunar date, solar-term progress, sun and air |
 
-Sixteen in total (grouped above) — fill the boxes however you like. Portrait and landscape keep separate
+Fifteen in total (grouped above) — fill the boxes however you like. Portrait and landscape keep separate
 arrangements, and one tap restores the defaults.
 
 Anything that *can* be a shape **is** a shape: humidity is a droplet, wind is a wind line, air quality is a dial,
 WiFi is three arcs (plus a slash when not connected), to-do progress is a row of blocks, and each pollutant
 carries a bar showing how far it is from the national limit. One glance is enough — no need to read every word.
 
-81 cities (34 in China: municipalities, provincial capitals, Hong Kong / Macao / Taiwan; 47 overseas) and
-43 time zones. Chinese and English, switchable in the menu.
+81 built-in cities (34 in China: municipalities, provincial capitals, Hong Kong / Macao / Taiwan; 47 overseas)
+and 43 time zones, plus any city you add yourself (see "Outside China"). Chinese and English, switchable
+in the menu.
 
 ---
 
 ## 🚀 Installing on a Kindle
 
 Requires a jailbroken Kindle with KOReader already installed (those two steps are outside this project).
+
+**Install with the App Store (recommended)**: install [appstore.koplugin](https://github.com/omer-faruq/appstore.koplugin) first,
+then open Tools → App Store → Plugins, search `dashboard`, tap Install and restart. Later updates are available
+from "Check plugin updates" — no manual file copying.
 
 Tested on **Kindle Paperwhite 3 (KPW3, 1072×1448, 300 ppi) with KOReader v2026.07.1**. Other models have not been verified one by one; the layout scales with screen size (`S = min(width, height) / 600`), so size differences are absorbed by that formula as long as KOReader runs. On older KOReader builds `crash.log` may show errors such as `registerTouchZones` — upgrade KOReader first.
 
@@ -197,6 +201,9 @@ Six groups on top, and every page fits one screen in both orientations — no pa
 Appearance → UI theme; what goes in a given box is under Appearance → Portrait layout / Landscape layout →
 box A/B/C → widget.
 
+In portrait, boxes A and B have the same height and width and share the same 12 available widgets — any
+widget can go in either box. Box C and the landscape boxes keep their own shorter lists based on width.
+
 ---
 
 ## 📅 Adding a date or a to-do
@@ -216,10 +223,17 @@ The first countdown you add is pinned automatically; only one can be pinned. Fin
 ## 🌍 Outside China
 
 The list holds 34 cities in China (municipalities, provincial capitals, Hong Kong / Macao / Taiwan) and
-47 major cities overseas. The menu is two levels deep: pick "Cities in China" or "Overseas cities" first;
-China then has three groups, and overseas splits into Asia, Europe, North America, South America, Oceania
-and Africa. The interface itself is bilingual.
+47 major cities overseas, plus a third "Custom cities" group for places you add yourself. Pick "Cities
+in China" or "Overseas cities" first; China then has three groups, and overseas splits into Asia, Europe,
+North America, South America, Oceania and Africa. The interface itself is bilingual.
 
+- **Add a city that is not listed**: menu → "Location & weather → City → Custom cities → Add a city".
+  Type a name and the board looks up its coordinates online; if several places share the name, pick from
+  the candidates. If nothing matches, or you want to set the coordinates yourself, enter them as
+  `Name,latitude,longitude` (for example `Suzhou,31.30,120.60`, English commas). Typing Chinese on a
+  Kindle means switching to pinyin, so an English name or pinyin is easier. The new city is selected
+  immediately; long-press it to delete. Custom cities change only where the weather comes from, never
+  the clock.
 - **The city only changes the weather, never the clock.** Picking "New York" moves where the weather comes from; the clock keeps following the time zone you are in. Watching New York weather from Beijing is normal, and dragging the clock along with it would be the bug.
 - **Don't want to hunt through the list**: menu → "Location & weather" → "Detect my location (by IP)". It looks up the approximate location of your network once and picks the nearest city. If it fails it shows why and leaves your settings untouched.
 - **Daylight saving is handled.** London, Paris, New York, Los Angeles, Sydney, Auckland and others shift by an hour under their local rules; Mexico and Brazil have abolished DST and use a fixed offset; Egypt and Morocco have irregular rules and are also fixed.

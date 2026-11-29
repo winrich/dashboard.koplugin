@@ -82,6 +82,8 @@ local QWeather = require("dashboard_qweather")
 local OpenMeteo = require("dashboard_openmeteo")
 -- 按 IP 粗略定位：只在用户主动点菜单时联网，不参与日常刷新
 local Geo = require("dashboard_geo")
+-- 按名字查坐标：只有添加自定义城市时才联网，不参与日常刷新
+local Geocode = require("dashboard_geocode")
 local Moon = require("dashboard_moon")
 -- 倒数日 / 待办的数据层（存盘、日期运算、输入解析都在里面，本文件只管画）
 local Agenda = require("dashboard_agenda")
@@ -266,7 +268,7 @@ end
 -- 版本号：显示在菜单「使用说明」那一项上。改动行为后一定同步改这里，
 -- 上机时一眼就能确认「装的到底是不是刚改的这份」（避免文件没覆盖到、
 -- 或者覆盖了但 KOReader 没重启，还在跑内存里的旧模块）。
-local DASHBOARD_VERSION = "3.4"
+local DASHBOARD_VERSION = "3.19"
 
 -- 唤醒宽限期：刚醒来的这几秒里先不拉天气。http.TIMEOUT 是 20 秒，三个接口
 -- 外加 LuaSec/socket.http 双通道，最坏能同步卡住一两分钟；而休眠之后天气必然过期，
@@ -378,6 +380,7 @@ function Stack:paintTo(bb, x, y)
             ox = math.max(0, self.dimen.w - cs.w)
         end
         local oy = math.max(0, math.floor((self.dimen.h - cs.h) / 2))
+        if self.valign == "top" then oy = 0 end
         child:paintTo(bb, x + ox, y + oy)
     end
     -- 空心边框：封面占位框用。边框必须在子控件之后画，否则会被文字盖住。
@@ -695,7 +698,7 @@ end
 --- 幂等：每次从 gap_h 重算（不是在上次结果上再乘），getSize 调用多少次都一样。
 function Card:fitChild()
     local child = self[1]
-    -- spread = false：组件自己已经把余量分完了（例如「今日行动」把脚注压到卡底），
+    -- spread = false：组件自己已经把余量分完了（例如待办把脚注压到卡底），
     -- 这里再按比例铺一次就会把它抹掉。
     if not child or self.spread == false or child.spread == false then return end
     local avail = (self.dimen.h or 0) - (self.pad_t or 0) - (self.pad_b or 0)
@@ -790,6 +793,7 @@ local function mkBox(w, h, child, opts)
         dimen = Geom:new{ w = math.max(1, math.floor(w)), h = math.max(1, math.floor(h)) },
         bg = opts.bg,
         align = opts.align,
+        valign = opts.valign,
         auto_h = opts.auto_h,
         child,
     }
@@ -804,7 +808,7 @@ end
 --   竖屏 版心 1020×1389、内容列 920 → A 414 / B 518 / C 239 px
 --   横屏 版心 1396×1018、内容列 1276 → A 295 / 下半 565（B 630 + 分隔 53 + C 593）
 local ZONE_SPEC = {
-    portrait  = { A = 224, B = 292, C = 148, gap = 16, head_gap = 12, card_pad = 14, foot_gap = 12 },
+    portrait  = { A = 258, B = 258, C = 148, gap = 16, head_gap = 12, card_pad = 14, foot_gap = 12 },
     landscape = { A = 181, lower = 296,        gap = 14, head_gap = 12, card_pad = 14, foot_gap = 12 },
 }
 
@@ -818,34 +822,36 @@ local ZONE_KEYS = { "A", "B", "C" }
 
 --- 每区的默认组件。老用户升级后没有 dashboard_components 设置，
 --- 全部回落到这里 → 视觉与升级前一致。
---- v2.53 改了竖屏 B 区：从"农历节气"换成"今日行动"。一屏最该回答的三件事是
---- 现在几点 / 今天什么天 / 今天要做什么，农历只回答第二个的一半，
---- 而它占的是面积最大的一块（37%）。
+--- v3.7 把 B 区默认从「今日行动」换成「倒数日」：今日行动是待办+倒数日的合成卡，
+--- 把倒数日压成脚注、信息太弱；倒数日在面积最大的 B 区能完整显示置顶大字+列表。
+--- 想要待办的话在菜单里把 B 区换成「待办」即可。
 --- v2.62 把横屏 C 区从"侧栏三合一"换成"在读卡"：C 区是下半区右侧那块 726×526，
 --- 高度够走「上封面下三栏」那档版式，是在读卡三种版式里信息最全的一种。
 --- 代价是横屏默认不再显示农历干支 / 节气进度 / 日出日落与 AQI——这四类都是
 --- "一天看一次就够"的信息，而读书进度是每次拿起设备都想知道的；要换回来在菜单里选。
 --- 注意：这里只影响**没有 dashboard_components 设置的设备**，已存过配置的不动。
 local ZONE_DEFAULT = {
-    portrait  = { A = "clock_weather", B = "today_actions", C = "stats_cells" },
-    landscape = { A = "clock_weather", B = "today_actions", C = "reading_now" },
+    portrait  = { A = "clock_weather", B = "countdown", C = "stats_cells" },
+    landscape = { A = "clock_weather", B = "countdown", C = "reading_now" },
 }
 
 --- 组件注册表。zones 按方向分别声明白名单（同一个组件在竖屏能进的区
 --- 和在横屏能进的区并不一样，例如侧栏只在横屏 C）。
+--- v3.17：竖屏 A/B 等高同宽，备选集合有意保持一致——A/B 能放的组件完全相同；
+--- 竖屏 C 与横屏各区仍按各自宽度单独限定。
 --- build 存方法名而不是函数，避免在表构造时就要拿到 Dashboard 的方法。
 local COMPONENTS = {
     clock_weather = {
-        label = "时钟与天气", zones = { portrait = { "A" }, landscape = { "A" } },
+        label = "时钟与天气", zones = { portrait = { "A", "B" }, landscape = { "A" } },
         -- has_clock：这个组件会产生「自己会走的钟」。tick 靠 self.clock_widget
         -- 逐分钟改字，桩件也靠这个标记判断「版式里到底该不该有钟」。
         has_clock = true,
         build = "compClockWeather",
     },
     lunar_term = {
-        -- v2.53：横屏 B 区在窄屏下只有 ~370px 内容宽，农历那行「丙午年 · 马年」加上
-        -- 大字位最少要 411px，只能留在更宽的 C 区（596px）。竖屏 B 区不受影响。
-        label = "农历与节气", zones = { portrait = { "B" }, landscape = { "C" } },
+        -- 横屏 B 区在窄屏下只有 ~370px 内容宽，农历那行「丙午年 · 马年」加上
+        -- 大字位最少要 411px，只能留在更宽的 C 区（596px）。竖屏 A/B 不受影响。
+        label = "农历与节气", zones = { portrait = { "A", "B" }, landscape = { "C" } },
         build = "compLunar",
     },
     stats_cells = {
@@ -853,7 +859,7 @@ local COMPONENTS = {
         build = "compStats",
     },
     calendar = {
-        label = "月历", zones = { portrait = { "B" }, landscape = { "B" } },
+        label = "月历", zones = { portrait = { "A", "B" }, landscape = { "B" } },
         build = "compCalendar",
     },
     side_panel = {
@@ -862,15 +868,15 @@ local COMPONENTS = {
     },
     -- ---- v2.45 新增 8 个 ----
     -- 白名单不是随手写的，每条都按「这个区装得下吗」定：
-    --   竖屏 A 920×407 / B 920×505 / C 920×232；横屏 A 1276×294 / B 630×553 / C 593×553
+    --   竖屏 A/B 等高同宽（258du）/ C 148du；横屏 A 181du / lower 296du
     -- 例：一周预报要 7 列就得宽，横屏只有 A 区够宽；竖屏排成 7 行，A/B 都行。
     clock_big = {
-        label = "大字时钟", zones = { portrait = { "A" }, landscape = { "A" } },
+        label = "大字时钟", zones = { portrait = { "A", "B" }, landscape = { "A" } },
         has_clock = true,
         build = "compClockBig",
     },
     weather_big = {
-        label = "纯天气", zones = { portrait = { "A" }, landscape = { "A" } },
+        label = "纯天气", zones = { portrait = { "A", "B" }, landscape = { "A" } },
         build = "compWeatherBig",
     },
     weather_today_3d = {
@@ -886,16 +892,15 @@ local COMPONENTS = {
         build = "compReading",
     },
     sun_moon = {
-        -- 日月在竖屏只进 C 区（三格里最矮的一条）。
         -- valign_center：这块没有块头（三个数字列 + 两行注释就是全部内容），
-        -- 卡高 553 而内容只有 300 时，顶部对齐会在卡底留下半张卡的白 ——
+        -- 卡高大于内容时，顶部对齐会在卡底留下半张卡的白 ——
         -- 有块头的卡靠"标题贴顶"站住，没有块头的卡只能靠居中。
-        label = "日月", zones = { portrait = { "B", "C" }, landscape = { "B", "C" } },
+        label = "日月", zones = { portrait = { "A", "B", "C" }, landscape = { "B", "C" } },
         valign_center = true,
         build = "compSunMoon",
     },
     air_detail = {
-        label = "空气明细", zones = { portrait = { "B" }, landscape = { "B", "C" } },
+        label = "空气明细", zones = { portrait = { "A", "B" }, landscape = { "B", "C" } },
         build = "compAirDetail",
     },
     battery_net = {
@@ -917,15 +922,6 @@ local COMPONENTS = {
         label = "待办", zones = { portrait = { "A", "B", "C" }, landscape = { "B", "C" } },
         expandable = "todo",
         build = "compTodo",
-    },
-    -- ---- v2.53 新增 ----
-    -- 「今日行动」= 今日待办打卡（主体）+ 最近一条倒数日（脚注）。
-    -- 与 todo 的区别：todo 是纯清单，这个是「今天要做的 + 还有几天到期」的合成块，
-    -- 专门给 B 区（面积最大、视觉重心）用。点按同样展开待办列表。
-    today_actions = {
-        label = "今日行动", zones = { portrait = { "A", "B" }, landscape = { "B", "C" } },
-        expandable = "todo",
-        build = "compTodayActions",
     },
 }
 
@@ -1354,7 +1350,245 @@ function Dashboard:genCityMenu()
     if #overseas > 0 then
         items[#items + 1] = { text = T("海外城市"), sub_item_table = overseas }
     end
+    -- 自定义城市放在第三组：内置两组是固定数据，这一组来自用户设置，
+    -- 单独一层既好找，也不会把内置城市的名字挤到一屏之外
+    items[#items + 1] = { text = T("自定义城市"), sub_item_table = self:genCustomCityMenu() }
     return items
+end
+
+-- ---------------------------------------------------------------- 自定义城市
+--- 用户自己加的城市：存 `dashboard_custom_cities`，数组，每项
+--- { name, en, lat, lon, global, tz? }。name 同时是 `dashboard_city` 的键。
+--- 读取时顺手过滤坏数据（比如旧版本残留、手工改坏的设置），
+--- 宁可少显示一条，也不能让 getCity() 拿到没有坐标的项去查天气。
+function Dashboard:customCities()
+    local list = G_reader_settings:readSetting("dashboard_custom_cities")
+    if type(list) ~= "table" then return {} end
+    local out = {}
+    for _, c in ipairs(list) do
+        if type(c) == "table" and type(c.name) == "string" and c.name ~= ""
+            and tonumber(c.lat) and tonumber(c.lon) then
+            out[#out + 1] = c
+        end
+    end
+    return out
+end
+
+--- 按名字找城市：内置优先，自定义在后。重名时内置胜出，
+--- 避免用户误加一个同名城市把内置 81 城之一悄悄替换掉。
+function Dashboard:findCity(name)
+    for _, c in ipairs(CityData.cities) do
+        if c.name == name then return c end
+    end
+    for _, c in ipairs(self:customCities()) do
+        if c.name == name then return c end
+    end
+    return nil
+end
+
+--- 自定义城市子菜单：已存的城市单选打勾，长按删除；末尾固定「添加城市」。
+--- 条数由用户数据决定，翻页是正常的，不按横屏一页 9 条去砍。
+function Dashboard:genCustomCityMenu()
+    local items = {}
+    for _, c in ipairs(self:customCities()) do
+        items[#items + 1] = {
+            text = I18n.city(c),
+            checked_func = function() return self:getCityName() == c.name end,
+            callback = function() self:setCity(c.name) end,
+            -- 沿用待办/倒数日的长按删除，不额外开一层「删除」子菜单
+            hold_callback = function()
+                self:confirmRemove(
+                    string.format(T("删除城市 %s？"), I18n.city(c)),
+                    function() self:removeCustomCity(c) end)
+            end,
+        }
+    end
+    items[#items + 1] = {
+        text = T("添加城市"),
+        help_text = TL(
+            "输入城市名，联网查经纬度；同名城市会列出候选让你选。\n"
+            .. "查不到或查错了，都可以改为手动填写坐标。名字用英文或拼音更省事。",
+            "Type a city name and look up its coordinates online; pick from the\n"
+            .. "candidates when several places share a name. If nothing matches,\n"
+            .. "you can enter the coordinates by hand. An English name is easier\n"
+            .. "to type on a Kindle."),
+        callback = function() self:addCustomCity() end,
+    }
+    return items
+end
+
+--- 保存一个自定义城市并立刻选中它（存盘 → 刷新 → 拉天气）。
+--- 同名在这里再挡一次：入口虽然查过，候选与手动两条路径仍可能撞到内置城市。
+function Dashboard:saveCustomCity(c)
+    local list = self:customCities()
+    local replaced = false
+    for i, old in ipairs(list) do
+        if old.name == c.name then
+            list[i] = c
+            replaced = true
+            break
+        end
+    end
+    if not replaced then list[#list + 1] = c end
+    G_reader_settings:saveSetting("dashboard_custom_cities", list)
+    if G_reader_settings.flush then G_reader_settings:flush() end
+    self:setCity(c.name)
+    UIManager:show(InfoMessage:new{
+        text = string.format(T("已添加城市 %s"), I18n.city(c)),
+        timeout = 4,
+    })
+end
+
+--- 删除后若删的正是当前城市，退回北京，避免设置里留一个查不到的名字。
+function Dashboard:removeCustomCity(c)
+    local list = {}
+    for _, x in ipairs(self:customCities()) do
+        if x.name ~= c.name then list[#list + 1] = x end
+    end
+    G_reader_settings:saveSetting("dashboard_custom_cities", list)
+    if G_reader_settings.flush then G_reader_settings:flush() end
+    if self:getCityName() == c.name then
+        self:setCity(CityData.cities[1].name)
+    else
+        self:onConfigChanged()
+    end
+    UIManager:show(InfoMessage:new{
+        text = string.format(T("已删除城市 %s"), I18n.city(c)),
+        timeout = 3,
+    })
+end
+
+--- 添加流程第 1 步：只收名字。Kindle 上输入中文要切拼音，提示语直接说用英文/拼音。
+function Dashboard:addCustomCity()
+    self:promptOneLine{
+        title = T("添加自定义城市"),
+        description = TL(
+            "输入城市名（英文或拼音更省事），联网查经纬度。查不到时可改用手动输入。",
+            "Enter a city name (English or pinyin is easier). Coordinates are looked\n"
+            .. "up online; if nothing matches you can enter them by hand."),
+        hint = "Suzhou",
+        onSave = function(raw)
+            local name = raw:gsub("^%s+", ""):gsub("%s+$", "")
+            if name == "" then
+                UIManager:show(InfoMessage:new{ text = T("名字不能为空"), timeout = 3 })
+                return
+            end
+            if self:findCity(name) then
+                UIManager:show(InfoMessage:new{
+                    text = T("已有同名城市，换一个名字"), timeout = 4 })
+                return
+            end
+            -- 地理编码是同步 HTTPS 请求，会堵住 KOReader 单线程主循环。直接查的话
+            -- 屏幕停在输入完那一帧，几秒后才蹦结果，像卡死。先弹提示入队，让出
+            -- 一帧画出来，再在下一个 tick 发请求；查完关提示走原来的分支。
+            local waiting = InfoMessage:new{ text = T("正在查询城市清单，请稍后…") }
+            UIManager:show(waiting)
+            UIManager:scheduleIn(0.1, function()
+                local results, err = Geocode.search(name)
+                UIManager:close(waiting)
+                if not results then
+                    UIManager:show(InfoMessage:new{
+                        text = string.format(T("查询失败：%s"), err or T("未知原因")),
+                        timeout = 5,
+                    })
+                    return
+                end
+                if #results == 0 then
+                    UIManager:show(InfoMessage:new{
+                        text = T("没找到这个城市，可以手动输入坐标"), timeout = 4 })
+                    self:promptManualCity(name)
+                    return
+                end
+                self:showGeocodeCandidates(name, results)
+            end)
+        end,
+    }
+end
+
+--- 候选选择：联网结果只有运行时才知道，没法做成静态子菜单，
+--- 所以这里临时弹一个 TouchMenu。最后一项永远留「都不是，手动输入坐标」。
+function Dashboard:showGeocodeCandidates(name, results)
+    local ok, TouchMenu = pcall(require, "ui/widget/touchmenu")
+    if not ok then
+        self:promptManualCity(name)
+        return
+    end
+    local menu
+    local items = {}
+    local function pick(fn)
+        return function()
+            if menu and menu.closeMenu then menu:closeMenu() end
+            fn()
+        end
+    end
+    for _, r in ipairs(results) do
+        local label = r.name
+        if r.admin1 and r.admin1 ~= "" and r.admin1 ~= r.name then
+            label = label .. ", " .. r.admin1
+        end
+        if r.country and r.country ~= "" and r.country ~= "中国" then
+            label = label .. " (" .. r.country .. ")"
+        end
+        items[#items + 1] = {
+            text = label,
+            callback = pick(function() self:saveCustomCity(r) end),
+        }
+    end
+    items[#items + 1] = {
+        text = T("都不是，手动输入坐标"),
+        callback = pick(function() self:promptManualCity(name) end),
+    }
+    -- v3.14：tab_item_table[1] 这个「标签页」表本身必须带 icon + callback。
+    -- KOReader 的 TouchMenu:init 会把每个 tab 的 icon 交给顶部标签栏，
+    -- switchToTab() 直接索引 icon_widgets[1].callback()；纯数组没有这两个字段，
+    -- 真机上报 touchmenu.lua:451 attempt to index a nil value，直接崩回书架。
+    -- 写法与 openMenu() 的 tab 构造一致，菜单实体仍放在 tab 的数组部分。
+    local tab = {
+        icon = "appbar.settings",
+        callback = function() end,
+    }
+    for i, item in ipairs(items) do tab[i] = item end
+    menu = TouchMenu:new{
+        width = math.floor(Screen:getWidth() * 0.94),
+        tab_item_table = { tab },
+        -- 临时菜单不是 self.menu，不能走 onMenuClosed（那会把原菜单的状态一起清掉），
+        -- 但必须自己从窗口栈摘掉，否则点完候选菜单还赖在屏幕上。
+        close_callback = function()
+            pcall(function() UIManager:close(menu) end)
+        end,
+    }
+    UIManager:show(menu)
+end
+
+--- 添加流程的手动兜底：一条「名称,纬度,经度」。
+--- 坐标范围当场校验，写错的不会落盘。海外坐标自动标 global，
+--- 让天气走 Open-Meteo（和风的 AQI 只覆盖国内站点）。
+function Dashboard:promptManualCity(hint_name)
+    self:promptOneLine{
+        title = T("手动输入坐标"),
+        description = TL(
+            "格式：名称,纬度,经度（英文逗号）。例如 Suzhou,31.30,120.60\n"
+            .. "纬度 -90~90，经度 -180~180。",
+            "Format: Name,latitude,longitude (English commas).\n"
+            .. "Example: Suzhou,31.30,120.60. Latitude -90..90, longitude -180..180."),
+        input = (hint_name or "") .. ",",
+        onSave = function(raw)
+            local n, lat_s, lon_s = raw:match("^%s*([^,]+)%s*,%s*([^,]+)%s*,%s*([^,]+)%s*$")
+            local name = n and n:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            local lat, lon = tonumber(lat_s), tonumber(lon_s)
+            if name == "" or not lat or not lon
+                or lat < -90 or lat > 90 or lon < -180 or lon > 180 then
+                UIManager:show(InfoMessage:new{
+                    text = T("格式或坐标范围不对，请照示例重写"), timeout = 5 })
+                return
+            end
+            self:saveCustomCity{
+                name = name, en = name,
+                lat = lat, lon = lon,
+                global = not (lat >= 18 and lat <= 54 and lon >= 73 and lon <= 135),
+            }
+        end,
+    }
 end
 
 --- 时区菜单：按洲分组（北美与南美合成「美洲」，避免两组都只有三四项）。
@@ -1776,11 +2010,8 @@ function Dashboard:getCityName()
 end
 
 function Dashboard:getCity()
-    local name = self:getCityName()
-    for _, c in ipairs(CityData.cities) do
-        if c.name == name then return c end
-    end
-    return CityData.cities[1]
+    -- findCity 内置优先、再查自定义；自定义城市从这里进入天气链路
+    return self:findCity(self:getCityName()) or CityData.cities[1]
 end
 
 --- 看板显示用的时区。v3.2 起与时区设置合一——城市只决定天气取哪里的数据，
@@ -4038,7 +4269,26 @@ function Dashboard:confirmRemove(text, on_ok)
 end
 
 --- 单行录入的公共壳子：一个输入框 + 取消/保存。
+--- KOReader 2026.07 的虚拟键盘有个 bug：按键在还没布局好（self[1].dimen 为 nil）
+--- 时若走高亮刷新（invert→update_keyboard）就会崩回书架，点击/滑动/长按三条
+--- 路径都会经过。关掉 flash_keyboard 可三条路径一起绕开，滑动输入也一并关掉，
+--- 免得滑动手势又走回那条刷新逻辑。只在输入框活着期间临时改，关闭即还原。
+local function pushKeyboardGuard()
+    local settings = G_reader_settings
+    local prev_flash = settings:readSetting("flash_keyboard")
+    local prev_swipe = settings:readSetting("keyboard_swipes_enabled")
+    settings:saveSetting("flash_keyboard", false)
+    settings:saveSetting("keyboard_swipes_enabled", false)
+    return function()
+        if prev_flash == nil then settings:delSetting("flash_keyboard")
+        else settings:saveSetting("flash_keyboard", prev_flash) end
+        if prev_swipe == nil then settings:delSetting("keyboard_swipes_enabled")
+        else settings:saveSetting("keyboard_swipes_enabled", prev_swipe) end
+    end
+end
+
 function Dashboard:promptOneLine(opts)
+    local restore_keyboard = pushKeyboardGuard()
     local dialog
     dialog = InputDialog:new{
         title = opts.title,
@@ -4063,6 +4313,13 @@ function Dashboard:promptOneLine(opts)
             },
         },
     }
+    -- 所有关闭路径（取消/保存/返回键/点外面）都经 onCloseWidget，
+    -- 在这里还原设置，避免某个退出分支漏掉后影响用户全局键盘。
+    local base_close_widget = dialog.onCloseWidget
+    dialog.onCloseWidget = function(self)
+        restore_keyboard()
+        if base_close_widget then base_close_widget(self) end
+    end
     UIManager:show(dialog)
     if dialog.onShowKeyboard then dialog:onShowKeyboard() end
 end
@@ -5257,10 +5514,12 @@ function Dashboard:compLunar(ctx, w, h, k)
     local rows = {}
     local function push(x) rows[#rows + 1] = x end
 
-    -- 块头左对齐、17du / 0x66，与「今日行动」「待办」那些卡的块头对齐成一条线。
+    -- 块头左对齐、17du / 0x66，与「待办」那些卡的块头对齐成一条线。
     -- 原来是居中，在一列全是左对齐的卡里显得没站住。
+    -- 注意：HorizontalGroup 的 align 管的是**垂直**方向，合法值只有 top/bottom/center；
+    -- 真机不认 "left"（走 else 分支直接不绘制），v3.18 统一改用 "top"。
     push(HorizontalGroup:new{
-        align = "left",
+        align = "top",
         self:makeText(ctx, T("农历"), math.floor(17 * k), { color = INK2 }),
     })
     push(mkPad(w, math.floor(6 * S * k)))
@@ -5291,7 +5550,7 @@ function Dashboard:compLunar(ctx, w, h, k)
         })
         push(mkPad(w, math.floor(2 * S * k)))
         push(HorizontalGroup:new{
-            align = "left",
+            align = "top",
             self:makeText(ctx, string.format("%s · %s",
                 I18n.lunarGanzhi(ctx.lunar), I18n.zodiacYear(Lunar.zodiac(ctx.lunar))),
                 math.floor(20 * k), { gray = true, max_width = w }),
@@ -5365,17 +5624,21 @@ end
 --- 月历的格宽与列距。抽成独立方法是为了让桩件能直接断言排布，
 --- 不必通过「渲染一遍再猜树里的宽度」来验证。
 --- 返回：格宽、列距、行高（三者都是像素）
-function Dashboard:calendarMetrics(w, S, k)
+function Dashboard:calendarMetrics(w, S, k, compact)
     k = k or 1
-    local row_h = math.floor(36 * S * k)
+    -- 竖屏等高 A/B 的矮卡走紧凑行高（调用方传 compact=true），
+    -- 格宽上限跟着收紧，格子不会相对行高被拉成扁片。
+    local row_h = math.floor((compact and 23 or 36) * S * k)
     -- 基准格宽：先按字号给（52 设计单位），再被盒宽压住，最后兜一个下限
     local base = math.min(math.floor(52 * S * k), math.floor(w / 7))
     base = math.max(math.floor(34 * S * k), base)
     -- 铺满目标：7·cw + 6·(ratio·cw) = w  →  cw = w / (7 + 6·ratio)
     -- 竖屏内容列 920 时算出 103（原来固定 92，两侧各空 138）：现在列距 32、总宽 913
     -- 横屏内容列 630 时算出 70 < base 90，于是仍按 90 铺满、列距为 0（维持原样）
+    -- 矮卡行高压到 23du 后放宽长宽比上限，格子仍铺得开，不会缩成中间一小块。
+    local aspect = compact and 2.3 or CAL_ASPECT_MAX
     local by_fill = math.floor(w / (7 + 6 * CAL_GAP_RATIO))
-    local cell_w = math.max(base, math.min(by_fill, math.floor(row_h * CAL_ASPECT_MAX)))
+    local cell_w = math.max(base, math.min(by_fill, math.floor(row_h * aspect)))
     -- 兜底：盒子窄到放不下 7×最小格宽时，宁可压缩格子也不许溢出（白名单里
     -- 月历只允许进宽区，这条分支实际走不到，但不该留一个会破版的漏洞）
     cell_w = math.min(cell_w, math.max(1, math.floor(w / 7)))
@@ -5394,15 +5657,19 @@ end
 --- 月历：格子边长受字号与盒宽双重约束；富余的横向空间优先给列距，
 --- 这样 7 列会铺开到接近内容列宽，而不是挤在中间、两侧各空一大片。
 function Dashboard:compCalendar(ctx, w, h, k)
-    local cell_w, col_gap = self:calendarMetrics(w, ctx.S, k)
-    local cal = self:buildCalendar(ctx, cell_w, k, col_gap)
+    -- 竖屏 A/B 改等高 258 后，内容高只有 230 设计单位；原来 36du 行高会把
+    -- 月历压到 k=0.76，和同排其他卡的字号差一档。矮卡走紧凑档让 k=1 装下；
+    -- 横屏 B 区（约 267du）不触发，版式保持原样。
+    local compact = h < math.floor(250 * ctx.S)
+    local cell_w, col_gap = self:calendarMetrics(w, ctx.S, k, compact)
+    local cal = self:buildCalendar(ctx, cell_w, k, col_gap, compact)
     -- 行高是 6 行固定量：装不下时按比例压格子，列距同步重算
     local need = cal:getSize().h
     if need > h and need > 0 then
         local ratio = h / need
         cell_w = math.max(math.floor(20 * ctx.S), math.floor(cell_w * math.sqrt(ratio)))
         col_gap = self:calendarGap(w, cell_w)
-        cal = self:buildCalendar(ctx, cell_w, k, col_gap)
+        cal = self:buildCalendar(ctx, cell_w, k, col_gap, compact)
     end
     -- 月历的宽度由格宽与列距决定，常常到不了盒宽（竖屏 B 区尤其明显：
     -- 行高把格宽压在两三百像素，右边就空出一大条）。卡是横的、内容是窄的，
@@ -5668,12 +5935,15 @@ function Dashboard:compWeek(ctx, w, h, k)
 
     -- 逐行：日期靠左、温度靠右，中间用弹性留白撑开。
     -- 不这么排的话 7 行会挤在版面中间、右侧空一大片（实测过：整块只占 350/920）。
-    local dense = h < math.floor(230 * S)
-    local label_px = dense and 17 or 19
-    local hi_px = dense and 20 or 22
-    local lo_px = dense and 17 or 19
-    local icon_du = dense and 22 or 26
-    local row_gap = dense and 4 or 6
+    -- 竖屏 A/B 等高后内容高 230du，原来的「dense」档仍要 k=0.94 才装下。
+    -- 矮卡再收一档：行距 4→2、字号各降 1du，七行按 k=1 排进等高卡。
+    -- 横屏 A/B（≥267du）不进 dense，版式不变。
+    local dense = h < math.floor(250 * S)
+    local label_px = dense and 16 or 19
+    local hi_px = dense and 19 or 22
+    local lo_px = dense and 16 or 19
+    local icon_du = dense and 21 or 26
+    local row_gap = dense and 2 or 6
     local label_w = math.floor(w * 0.22)
     -- 温度列用固定宽度的右对齐盒子：不然「1°」和「-2°」宽度不同，
     -- 七行的右边缘会参差不齐（渲染图里一眼就能看出来）。
@@ -6273,7 +6543,9 @@ function Dashboard:compAirDetail(ctx, w, h, k)
     local bar_gap = math.floor(5 * S * k)
     local row_h = textLineH(26, S, k)
     for i = 1, #cols_data, per_row do
-        local line = { align = "left" }
+        -- 这里必须写 top：HorizontalGroup 的 align 是垂直方向，真机只认 top/bottom/center，
+        -- 写 "left" 会让整行在真机上完全不绘制（v3.18 踩坑，桩件当时照画所以没抓到）。
+        local line = { align = "top" }
         for j = 0, per_row - 1 do
             local d = cols_data[i + j]
             if d then
@@ -6410,7 +6682,10 @@ function Dashboard:countdownRow(ctx, w, k, name, right_text)
     local px = 22
     local right = self:makeText(ctx, right_text, math.floor(px * k), { gray = true })
     local gap = math.floor(16 * ctx.S * k)
-    local name_w = math.max(math.floor(80 * ctx.S), w - right:getSize().w - gap)
+    -- 下限随栏宽收窄：横屏右栏较窄时，固定 80*S 会把「名称+间距+天数」撑出右卡沿。
+    -- 宽区仍取 80*S（观感不变），窄区最多占栏宽 35%，保证三者之和不超过 w。
+    local name_floor = math.floor(math.min(80 * ctx.S, w * 0.35))
+    local name_w = math.max(name_floor, w - right:getSize().w - gap)
     local name_box = mkBox(name_w, textLineH(px, ctx.S, k), self:makeText(ctx, name,
         math.floor(px * k), { ellipsis = true, max_width = name_w }), { align = "left" })
     return HorizontalGroup:new{
@@ -6421,11 +6696,12 @@ function Dashboard:countdownRow(ctx, w, k, name, right_text)
     }
 end
 
---- 倒数日：大字位显示置顶（或最近一条）事件，下面最多三条。
+--- 倒数日（v3.10 左右分栏 + 居中大字）：左栏 = 块头贴左上 + 置顶大字位居中放大；
+--- 右栏 = 其余倒数日列表，首行空一行。两栏之间一条浅灰竖线（上下各缩进 12% 卡高）。
+--- 一屏同一件事只说一遍。
 function Dashboard:compCountdown(ctx, w, h, k)
     local S = ctx.S
     local v = Agenda.eventsView(ctx.now)
-    local head = self:compHeadRow(ctx, w, k, T("倒数日"), v.focus_pinned and T("置顶") or nil)
 
     if v.total == 0 then
         return CenterContainer:new{
@@ -6440,47 +6716,116 @@ function Dashboard:compCountdown(ctx, w, h, k)
         }
     end
 
+    -- 分栏宽度：左栏目标 44%，但给两栏各留一个下限，横屏窄盒也不至于挤扁。
+    -- left_w + gap + right_w 恒等于 w（真机像素），宽度绝不溢出卡片。
+    local gap = math.floor(math.max(12 * S, w * 0.035) * k)
+    local min_left, min_right = math.floor(180 * k), math.floor(170 * k)
+    local left_w = math.floor(w * 0.44)
+    if left_w < min_left then left_w = min_left end
+    local right_w = w - left_w - gap
+    if right_w < min_right then
+        right_w = min_right
+        left_w = w - right_w - gap
+    end
+
+    -- 左栏：块头（含「置顶」标记）+ 置顶大字位。块头宽度按左栏算，标记贴左栏右缘。
+    local head = self:compHeadRow(ctx, left_w, k, T("倒数日"),
+        v.focus_pinned and T("置顶") or nil)
     local f = v.focus
-    local big_px = 44
-    local block = VerticalGroup:new{ align = "left" }
+    -- v3.10：大字位放大约 1.9 倍；v3.12 整栏下调两成（数字 84→68、
+    -- 还有 38→30、天 32→26、名称 42→34、日期 28→22），保留放大感但不再压栏。
+    -- 块头仍在卡左上角，信息块在块头下方居中。
+    local big_px = 68
+    local block = VerticalGroup:new{ align = "center" }
+    -- 大字行按左栏宽度自适应：竖屏栏宽（约 390）放得下原字号，横屏窄栏（约 260）
+    -- 若不收字号，数字会越过中缝压到右栏列表。构造后测宽，超栏就按比例收字号重建。
+    local big_avail = math.max(1, left_w - math.floor(8 * S * k))
+    local function fitBig(make)
+        local cur = make(1)
+        local need = cur:getSize().w
+        if need <= big_avail then return cur end
+        local sc = big_avail / need * 0.97
+        cur = make(sc)
+        need = cur:getSize().w
+        if need > big_avail then
+            cur = make(sc * big_avail / need * 0.97)
+        end
+        return cur
+    end
     if f.days == 0 then
         -- 今天不用「还有 0 天」，直接说「就是今天」
-        block[#block + 1] = self:makeText(ctx, T("就是今天"), math.floor(big_px * 0.78 * k))
+        block[#block + 1] = fitBig(function(sc)
+            return self:makeText(ctx, T("就是今天"), math.floor(big_px * 0.78 * k * sc))
+        end)
     else
-        local line = { align = "center" }
-        local pre = I18n.preDays(f.days)
-        if pre then
-            line[#line + 1] = self:makeText(ctx, pre, math.floor(20 * k), { gray = true })
-            line[#line + 1] = mkPad(math.floor(10 * S * k), 1)
-        end
-        line[#line + 1] = self:makeNum(ctx, tostring(math.abs(f.days)), math.floor(big_px * k))
-        line[#line + 1] = mkPad(math.floor(6 * S * k), 1)
-        line[#line + 1] = self:makeText(ctx, I18n.daysUnit(f.days), math.floor(17 * k),
-            { gray = true })
-        block[#block + 1] = HorizontalGroup:new(line)
+        block[#block + 1] = fitBig(function(sc)
+            local row = { align = "center" }
+            local pre = I18n.preDays(f.days)
+            if pre then
+                row[#row + 1] = self:makeText(ctx, pre, math.floor(30 * k * sc), { gray = true })
+                row[#row + 1] = mkPad(math.floor(10 * S * k * sc), 1)
+            end
+            row[#row + 1] = self:makeNum(ctx, tostring(math.abs(f.days)), math.floor(big_px * k * sc))
+            row[#row + 1] = mkPad(math.floor(6 * S * k * sc), 1)
+            row[#row + 1] = self:makeText(ctx, I18n.daysUnit(f.days), math.floor(26 * k * sc),
+                { gray = true })
+            return HorizontalGroup:new(row)
+        end)
     end
-    block[#block + 1] = self:makeText(ctx, f.name, math.floor(26 * k),
-        { ellipsis = true, max_width = w })
-    block[#block + 1] = self:makeText(ctx, f.date, math.floor(15 * k), { gray = true })
+    -- 名称、日期同样受左栏宽度约束：横屏窄栏自动收字号，max_width 兜底不越线。
+    block[#block + 1] = fitBig(function(sc)
+        return self:makeText(ctx, f.name, math.floor(34 * k * sc),
+            { ellipsis = true, max_width = big_avail })
+    end)
+    -- 日期不设 max_width：那会折行成「2026-11-」「30」两行。纯靠 fitBig 缩放控宽。
+    block[#block + 1] = fitBig(function(sc)
+        return self:makeText(ctx, f.date, math.floor(22 * k * sc), { gray = true })
+    end)
 
     local gap1 = math.floor(10 * S * k)
-    local gap2 = math.floor(8 * S * k)
-    local avail = h - head:getSize().h - gap1 - block:getSize().h - gap2
-    local row_px = 22
-    local row_h = textLineH(row_px, S, k) + math.floor(5 * S * k)
-    local n = math.max(0, math.min(#v.list, math.floor(avail / row_h)))
+    local head_h = head:getSize().h
+    -- 块头贴左上；大字块在块头下方的余量里水平 + 垂直居中。
+    -- Stack 默认即双向居中（只有 valign="top" 才顶格），这里不设 valign。
+    local rest_h = math.max(1, math.floor(h) - head_h)
+    local left = VerticalGroup:new{
+        align = "left",
+        head,
+        mkBox(left_w, rest_h, block, { align = "center" }),
+    }
 
-    if n == 0 then
-        -- 盒子只够画大字位（竖屏 C 区最小档就是这种）
-        return VerticalGroup:new{ align = "left", head, mkPad(1, gap1), block }
-    end
-    local rows = { align = "left", head, mkPad(1, gap1), block, mkPad(1, gap2) }
+    -- 右栏：其余倒数日列表。首行空一整行，与左栏大字错开，不再贴着块头。
+    local row_px = 22
+    local row_h = textLineH(row_px, S, k) + math.floor(8 * S * k)
+    local n = math.max(0, math.min(#v.list, math.floor((h - gap1 - row_h) / row_h)))
+    local right_rows = { align = "left", mkPad(1, gap1 + row_h) }
     for i = 1, n do
         local e = v.list[i]
-        if i > 1 then rows[#rows + 1] = mkPad(1, math.floor(5 * S * k)) end
-        rows[#rows + 1] = self:countdownRow(ctx, w, k, e.name, I18n.relDays(e.days))
+        if i > 1 then right_rows[#right_rows + 1] = mkPad(1, math.floor(8 * S * k)) end
+        right_rows[#right_rows + 1] = self:countdownRow(ctx, right_w, k, e.name,
+            I18n.relDays(e.days))
     end
-    return VerticalGroup:new(rows)
+    local right = VerticalGroup:new(right_rows)
+
+    -- 中缝：浅灰竖线，上下各缩进 12% 卡高（不顶卡沿），只作分区暗示不抢文字。
+    local rule_pad = math.floor(h * 0.12)
+    local rule_h = math.max(1, math.floor(h) - rule_pad * 2)
+    local divider = VerticalGroup:new{
+        align = "center",
+        mkPad(1, rule_pad),
+        Solid:new{
+            dimen = Geom:new{ w = math.max(1, math.floor(1.4 * S)), h = rule_h },
+            color = RULE_SOFT,
+        },
+        mkPad(1, rule_pad),
+    }
+
+    -- 两栏顶格对齐；块头贴左上角（left 内首元素是 head），大字块自身已在余量里居中。
+    return HorizontalGroup:new{
+        align = "center",
+        mkBox(left_w, math.floor(h), left, { align = "left", valign = "top" }),
+        mkBox(gap, math.floor(h), divider),
+        mkBox(right_w, math.floor(h), right, { align = "left", valign = "top" }),
+    }
 end
 
 --- 待办：只显示今天，行数按盒高定。
@@ -6571,96 +6916,29 @@ function Dashboard:todoRow(ctx, w, k, it, row_px, box_px)
     }
 end
 
---- 今日行动（v2.53 默认 B 区）：今日打卡清单为主体，末尾带一条倒数日。
---- 与「待办」组件的区别：字号更大（26 vs 22）、行距更松（它是版面主体，
---- 不是清单附录），并且把最近一条倒数日当脚注挂在末尾——
---- 「今天做什么」和「还剩几天」本来就是同一个问题。
-function Dashboard:compTodayActions(ctx, w, h, k)
-    local S = ctx.S
-    local v = Agenda.todosView(ctx.now)
-    local counter = self:todoProgress(ctx, k, v.done_today, v.total_today)
-    local head = self:compHeadRow(ctx, w, k, T("今日行动"), counter)
-
-    if v.total_today == 0 then
-        local sub = v.pending_future > 0
-            and string.format("%s · %s %d %s", T("今日无待办"), T("未来"),
-                v.pending_future, I18n.items(v.pending_future))
-            or TL("菜单 → 内容 → 待办事项 → 添加", "Menu → Content → To-dos → Add")
-        return CenterContainer:new{
-            dimen = Geom:new{ w = w, h = math.floor(h) },
-            VerticalGroup:new{
-                align = "center",
-                self:makeText(ctx, T("今日无待办"), math.floor(24 * k), { color = INK2 }),
-                mkPad(1, math.floor(9 * S * k)),
-                self:makeText(ctx, sub, math.floor(15 * k), { color = INK2, max_width = w }),
-            },
-        }
-    end
-
-    local gap1 = math.floor(11 * S * k)
-    local row_px = 26
-    local box_px = math.floor(19 * S * k)
-    local line_h = math.max(textLineH(row_px, S, k), box_px)
-    local row_gap = math.floor(9 * S * k)
-    local row_h = line_h + row_gap
-
-    -- 脚注优先占一行：它是「今天之外还有几天」的唯一线索，被列表挤掉就白放了
-    local ev = Agenda.eventsView(ctx.now)
-    local foot_text
-    if ev.focus then
-        foot_text = string.format("%s · %s", ev.focus.name, I18n.relDays(ev.focus.days))
-    end
-    local foot_block = foot_text and (textLineH(15, S, k) + math.floor(13 * S * k)) or 0
-
-    local avail = h - head:getSize().h - gap1 - foot_block
-    local cap = math.max(0, math.floor(avail / row_h))
-    local n = math.min(#v.today, cap)
-
-    local rows = { align = "left", head, mkPad(1, gap1, true) }
-    local gaps = {}
-    for i = 1, n do
-        if i > 1 then
-            local g = mkPad(1, row_gap)
-            gaps[#gaps + 1] = g
-            rows[#rows + 1] = g
-        end
-        rows[#rows + 1] = self:todoRow(ctx, w, k, v.today[i], row_px, box_px)
-    end
-
-    -- 尾部一行：还有没排上的条目就说条数，否则说倒数日（两者都有时优先条数）
-    local rest = #v.today - n
-    local tail
-    if rest > 0 then
-        tail = string.format("%s %d %s", T("另有"), rest, I18n.items(rest))
-    else
-        tail = foot_text
-    end
-    local tail_pad
-    if tail then
-        rows[#rows + 1] = mkPad(1, 13 * S * k, true)  -- 占位，下面按余量重算
-        tail_pad = rows[#rows]
-        rows[#rows + 1] = self:makeText(ctx, tail, math.floor(15 * k),
-            { color = INK2, max_width = w })
-    end
-
-    -- 三条横线：块头贴卡顶、条目在中间摊开、脚注贴卡底（见 spreadToBottom）。
-    return spreadToBottom(rows, gaps, tail_pad, h)
-end
-
 --- 整月日历：周一起始、跨月补位、今天反白、节气日带点
-function Dashboard:buildCalendar(ctx, cell_w, kf, col_gap)
+function Dashboard:buildCalendar(ctx, cell_w, kf, col_gap, compact)
     -- kf 是密度系数：盒子装不下时整体收紧字号与行高，格子宽度由调用方先给
     -- col_gap 是列与列之间的空隙（像素），由 compCalendar 按盒宽算好后传进来
+    -- compact 是竖屏等高 A/B 的矮卡档：只收行高与字号，不动横屏版式
     kf = kf or 1
     col_gap = col_gap or 0
+    compact = compact or false
     local S = ctx.S * kf
     local function mt(str, px, opts)
         return self:makeText(ctx, str, math.floor(px * kf), opts)
     end
     local now = ctx.now
-    -- 单元格内容为「日号 + 圆点」，约 36 设计单位高，设定值低于此不起作用
-    local row_h = math.floor(36 * S)
-    local head_h = math.floor(24 * S)
+    -- 单元格内容为「日号 + 圆点」：常规 36du；矮卡 26du 配小两号的字，
+    -- 6 行 + 表头 + 标题 + 图例刚好装进 230du，不必再靠 k 档缩字。
+    local row_h = math.floor((compact and 23 or 36) * S)
+    local head_h = math.floor((compact and 17 or 24) * S)
+    local pad_s = math.floor((compact and 2 or 4) * S)
+    local title_px = compact and 16 or 22
+    local head_px = compact and 14 or 18
+    local day_px = compact and 15 or 19
+    local today_px = compact and 17 or 21
+    local legend_px = compact and 13 or 17
 
     local first = Lunar.days_from_civil(now.year, now.month, 1)
     local ny = (now.month == 12) and (now.year + 1) or now.year
@@ -6682,9 +6960,9 @@ function Dashboard:buildCalendar(ctx, cell_w, kf, col_gap)
     local lines = {}
     lines[#lines + 1] = HorizontalGroup:new{
         align = "center",
-        mt(I18n.monthTitle(now), 22, { gray = true }),
+        mt(I18n.monthTitle(now), title_px, { gray = true }),
     }
-    lines[#lines + 1] = mkPad(1, math.floor(4 * S))
+    lines[#lines + 1] = mkPad(1, pad_s)
 
     -- 表头：一 二 三 四 五 六 日（英文为 Su Mo Tu We Th Fr Sa）
     local head = { align = "center" }
@@ -6693,7 +6971,7 @@ function Dashboard:buildCalendar(ctx, cell_w, kf, col_gap)
         local is_weekend = (wd == 1 or wd == 7)
         if i > 0 and col_gap > 0 then head[#head + 1] = mkPad(col_gap, 1) end
         head[#head + 1] = mkBox(cell_w, head_h, self:makeText(ctx,
-            I18n.weekdayHead(wd), 18, { gray = is_weekend }))
+            I18n.weekdayHead(wd), head_px, { gray = is_weekend }))
     end
     lines[#lines + 1] = HorizontalGroup:new(head)
 
@@ -6709,14 +6987,14 @@ function Dashboard:buildCalendar(ctx, cell_w, kf, col_gap)
                 local y2, m2, d2 = Lunar.civil_from_days(daynum)
                 row[#row + 1] = mkBox(cell_w, row_h, VerticalGroup:new{
                     align = "center",
-                    mt(tostring(d2), 19, { gray = true }),
+                    mt(tostring(d2), day_px, { gray = true }),
                     mkPad(1, 1),
                 }, { auto_h = true })
             else
                 local y2, m2, d2 = Lunar.civil_from_days(daynum)
                 local is_today = (daynum == today_num)
                 local term = terms[d2]
-                local num_text = mt(tostring(d2), is_today and 21 or 19,
+                local num_text = mt(tostring(d2), is_today and today_px or day_px,
                     { fg = nil })
                 if is_today then
                     num_text.fgcolor = COLOR_WHITE
@@ -6739,16 +7017,16 @@ function Dashboard:buildCalendar(ctx, cell_w, kf, col_gap)
         lines[#lines + 1] = HorizontalGroup:new(row)
     end
 
-    lines[#lines + 1] = mkPad(1, math.floor(4 * S))
+    lines[#lines + 1] = mkPad(1, pad_s)
     lines[#lines + 1] = HorizontalGroup:new{
         align = "center",
         Solid:new{ dimen = Geom:new{ w = math.floor(10 * S), h = math.floor(10 * S) }, color = COLOR_BLACK },
         mkPad(math.floor(6 * S), 1),
-        mt(T("今天"), 17, { gray = true }),
+        mt(T("今天"), legend_px, { gray = true }),
         mkPad(math.floor(16 * S), 1),
         Solid:new{ dimen = Geom:new{ w = math.floor(6 * S), h = math.floor(6 * S) }, color = COLOR_BLACK },
         mkPad(math.floor(6 * S), 1),
-        mt(T("节气"), 17, { gray = true }),
+        mt(T("节气"), legend_px, { gray = true }),
     }
 
     return VerticalGroup:new{ align = "left", unpack(lines) }

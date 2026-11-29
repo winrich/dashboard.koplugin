@@ -23,7 +23,7 @@ PLUGIN = os.path.join(ROOT, "dashboard.koplugin")
 LUA_FILES = ["main.lua", "_meta.lua", "dashboard_lunar.lua", "dashboard_cities.lua",
              "dashboard_qweather.lua", "dashboard_openmeteo.lua",
              "dashboard_i18n.lua", "dashboard_agenda.lua", "dashboard_config.lua",
-             "dashboard_geo.lua"]
+             "dashboard_geo.lua", "dashboard_geocode.lua"]
 
 # 内含真实凭据，被 .gitignore 排除。git clone 下来没有它是**正常状态**——插件会
 # 自动降级到 Open-Meteo。所以这里只在文件存在时才检查，缺失只提示、不算失败，
@@ -82,6 +82,43 @@ def lint_cdata_compare():
             print("   ", b)
         return False
     print("[PASS] 未发现颜色字段与 nil / 颜色常量直接比较")
+    return True
+
+
+def lint_group_align():
+    """HorizontalGroup 的 align 管垂直方向，真机只认 top/bottom/center。
+
+    v3.18 踩坑：空气明细六格写 align="left"，桩件照画（cy=y），真机却走 else
+    分支整行不绘制 —— 控件树尺寸正常、画面全空。运行时桩件已按真机语义校验，
+    这里再做一次静态扫描，覆盖那些测试没走到、或间接传表的构造点。
+    """
+    print("=========== 0b) Group 对齐值（真机语义） ===========")
+    bad = []
+    legal = {"top", "bottom", "center"}
+    path = os.path.join(PLUGIN, "main.lua")
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    for i, line in enumerate(lines):
+        if "HorizontalGroup:new{" not in line:
+            continue
+        # 按花括号界定构造块，别把紧邻的 VerticalGroup 的合法 align="left" 算进来
+        depth, block = 0, []
+        for j in range(i, min(i + 25, len(lines))):
+            code = lines[j].split("--", 1)[0]
+            block.append(code)
+            depth += code.count("{") - code.count("}")
+            if j > i and depth <= 0:
+                break
+        m = re.search(r'align\s*=\s*"([^"]+)"', "\n".join(block))
+        if m and m.group(1) not in legal:
+            bad.append("main.lua:%d  align=%s" % (i + 1, m.group(1)))
+    if bad:
+        print("[FAIL] HorizontalGroup 的 align 只能取 top/bottom/center；"
+              "写 left 在真机上会整行不绘制")
+        for b in bad:
+            print("   ", b)
+        return False
+    print("[PASS] HorizontalGroup 对齐值全部合法")
     return True
 
 
@@ -323,12 +360,14 @@ def city_check(lua):
 if __name__ == "__main__":
     runtime = LuaRuntime(unpack_returned_tuples=True)
     ok0 = lint_cdata_compare()
+    ok0b = lint_group_align()
     ok1 = syntax_check(runtime)
     ok2 = algo_check(runtime)
     ok3 = city_check(runtime)
     print("\n================ 结论 ================")
     print("cdata 判空:", "通过" if ok0 else "未通过")
+    print("Group 对齐:", "通过" if ok0b else "未通过")
     print("语法检查:", "通过" if ok1 else "未通过")
     print("算法校验:", "通过" if ok2 else "未通过")
     print("城市时区:", "通过" if ok3 else "未通过")
-    sys.exit(0 if (ok0 and ok1 and ok2 and ok3) else 1)
+    sys.exit(0 if (ok0 and ok0b and ok1 and ok2 and ok3) else 1)

@@ -123,6 +123,15 @@ function HorizontalGroup:getSize()
     return { w = w, h = h }
 end
 function HorizontalGroup:paintTo(bb, x, y)
+    -- v3.18 踩坑：真机 HorizontalGroup 只认 top/bottom/center，写 "left" 会走
+    -- else 分支**整行不绘制**。旧桩件照画（cy=y），预览正常、真机空白，抓不到。
+    -- 这里按真机语义严格校验，非法值直接 FAIL。
+    local a = self.align or "center"
+    if a ~= "top" and a ~= "bottom" and a ~= "center" then
+        print("[FAIL] HorizontalGroup 非法 align=" .. tostring(a)
+            .. "（真机只认 top/bottom/center，写 left 会整行不绘制）")
+        os.exit(1)
+    end
     local cx = x
     for _, child in ipairs(self) do
         local cs = child:getSize()
@@ -463,6 +472,13 @@ function UIManager:unschedule(fn)
         if timers[i].fn == fn then table.remove(timers, i) end
     end
 end
+--- 真机 UIManager 主循环会按 delay 到点执行定时器，桩件不会自己跑。
+--- 查询城市这类「先弹提示、下一帧查询」的流程靠它驱动，否则用例停在提示那帧。
+function UIManager:_runTimers()
+    local pending = timers
+    timers = {}
+    for _, t in ipairs(pending) do t.fn() end
+end
 
 function UIManager:preventStandby() standby = standby + 1 end
 function UIManager:allowStandby() standby = standby - 1 end
@@ -602,6 +618,26 @@ function http.request(req)
             or ('{"status":"success","country":"United States","city":"New York",'
                 .. '"lat":40.7143,"lon":-74.006,"timezone":"America/New_York"}')
         plain = true
+    elseif url:find("geocoding%-api%.open%-meteo%.com") then
+        -- 自定义城市：按名字查坐标。注意这一支必须排在下面的 api.open-meteo
+        -- 之前——「geocoding-api.open-meteo.com」里也含 api.open-meteo，
+        -- 放反了会被天气样本截走，测的就不是地理编码了。
+        -- 模拟传输层失败（不是 HTTP 200 + error JSON），否则会走「空结果」分支
+        if _G.STUB_GEOCODE_FAIL then
+            return nil, 0, {}, "connection refused"
+        end
+        if _G.STUB_GEOCODE_EMPTY then
+            body = '{"results":[]}'
+        else
+            body = '{"results":['
+                .. '{"name":"苏州","country":"中国","country_code":"CN",'
+                .. '"admin1":"江苏","latitude":31.30,"longitude":120.60,'
+                .. '"timezone":"Asia/Shanghai"},'
+                .. '{"name":"Suzhou","country":"United States","country_code":"US",'
+                .. '"admin1":"Illinois","latitude":41.68,"longitude":-88.17,'
+                .. '"timezone":"America/Chicago"}]}'
+        end
+        plain = true
     elseif url:find("air%-quality%-api%.") then
         body, plain = OM_SAMPLES.air, true
     elseif url:find("api%.open%-meteo%.") then
@@ -630,6 +666,8 @@ function G_settings:readSetting(k, d) return store[k] or d end
 function G_settings:saveSetting(k, v) store[k] = v end
 function G_settings:delSetting(k) store[k] = nil; return self end
 function G_settings:isTrue(k) return store[k] == true end
+-- 真机 LuaSettings 有 isFalse，桩件之前漏了：键盘护栏用例要断言「录入期间被关掉」
+function G_settings:isFalse(k) return store[k] == false end
 function G_settings:nilOrTrue(k) return store[k] ~= false end
 function G_settings:flush() return self end
 
@@ -816,7 +854,15 @@ local TouchMenu = Widget:extend{}
 function TouchMenu:new(args)
     local o = setmetatable({}, TouchMenu)
     o.tab = args.tab_item_table and args.tab_item_table[1]
-    o.item_count = o.tab and #o.tab or 0
+    -- v3.14：真机 TouchMenu:init 会把每个 tab 的 icon 交给顶部标签栏，
+    -- switchToTab() 直接索引 icon_widgets[1].callback()。tab 缺 icon/callback
+    -- 会在 touchmenu.lua:451 崩回书架（自定义城市候选菜单踩过）。桩件这里
+    -- 主动校验，缺了就 FAIL，别等到真机才暴露。
+    if type(o.tab) ~= "table" or not o.tab.icon or type(o.tab.callback) ~= "function" then
+        print("[FAIL] TouchMenu 的 tab_item_table[1] 缺 icon/callback，真机会崩")
+        os.exit(1)
+    end
+    o.item_count = #o.tab
     o.close_callback = args.close_callback
     MENU_SHOWN = o
     return o
@@ -1240,9 +1286,9 @@ end
         if it.text == T("选择城市") then city = it end
     end
     local buckets = city and city.sub_item_table or {}
-    if #buckets ~= 2 or buckets[1].text ~= T("国内城市")
-        or buckets[2].text ~= T("海外城市") then
-        print("[FAIL] 城市菜单应只有「国内城市」「海外城市」两组，实际 " .. tostring(#buckets))
+    if #buckets ~= 3 or buckets[1].text ~= T("国内城市")
+        or buckets[2].text ~= T("海外城市") or buckets[3].text ~= T("自定义城市") then
+        print("[FAIL] 城市菜单应有「国内/海外/自定义」三组，实际 " .. tostring(#buckets))
         os.exit(1)
     end
     local group_names = {}
@@ -1270,7 +1316,8 @@ end
     -- 待办 / 倒数日的条数由用户自己往里加，翻页本来就是正常行为
     -- （5 条待办 + 3 个日期分组头 + 添加 + 清除已完成 = 10 条）。
     -- 这里只审由代码写死的菜单结构，不拿用户数据去卡上限。
-    local data_driven = { [T("待办事项")] = true, [T("倒数日")] = true }
+    local data_driven = { [T("待办事项")] = true, [T("倒数日")] = true,
+                         [T("自定义城市")] = true }
     local function walk(tbl, where)
         if #tbl > 9 and any_sub(tbl) then
             print(string.format("[FAIL] %s 有 %d 条，超过横屏一页的 9 条", where, #tbl))
@@ -1365,6 +1412,183 @@ end)()
     -- 恢复默认，后面的中英文断言与出图用例都假定是北京
     instance:setDeviceTz("Asia/Shanghai")
     instance:setCity("北京")
+end)()
+
+-- ============ 自定义城市：地理编码 + 添加 / 手动兜底 / 删除 ============
+; (function()
+    local function fail(msg) print("[FAIL] " .. msg); os.exit(1) end
+    local GeoCoder = require("dashboard_geocode")
+
+    -- 1) 模块级：候选解析、国内/海外判定、空结果、网络失败
+    local list, err = GeoCoder.search("Suzhou")
+    if err or not list or #list ~= 2 then
+        fail("地理编码候选解析失败：" .. tostring(err))
+    end
+    if list[1].name ~= "苏州" or list[1].lat ~= 31.30 or list[1].lon ~= 120.60
+        or list[1].global then fail("国内候选字段不对") end
+    if not list[2].global or list[2].lat ~= 41.68 then fail("海外候选 global 判定错") end
+
+    _G.STUB_GEOCODE_EMPTY = true
+    local empty, eerr = GeoCoder.search("NoSuchPlace")
+    if eerr or not empty or #empty ~= 0 then fail("空结果不该报失败") end
+    _G.STUB_GEOCODE_EMPTY = nil
+
+    _G.STUB_GEOCODE_FAIL = true
+    local bad, berr = GeoCoder.search("Suzhou")
+    if bad or not berr then fail("网络失败没返回原因") end
+    _G.STUB_GEOCODE_FAIL = nil
+
+    -- 辅助：填输入框并点「保存」
+    local function submit(text)
+        local dlg = UIManager:_top()
+        if not dlg or not dlg.buttons then fail("没弹出输入框") end
+        dlg.input = text
+        dlg.buttons[1][2].callback()
+        -- 查询被推迟一个 tick 以让提示先上屏；桩件不会自己跑定时器，这里手动驱动
+        UIManager:_runTimers()
+    end
+
+    -- 2) 菜单：自定义城市组在第三位，末尾固定「添加城市」
+    local custom_menu
+    for _, it in ipairs(instance:genCityMenu()) do
+        if it.text == T("自定义城市") then custom_menu = it.sub_item_table end
+    end
+    if not custom_menu or custom_menu[#custom_menu].text ~= T("添加城市") then
+        fail("自定义城市菜单缺少添加入口")
+    end
+
+    -- 3) 自动解析：输入名字 → 候选 → 选中即存并生效
+    instance:addCustomCity()
+    submit("Suzhou")
+    local menu = UIManager:_top()
+    if not menu.tab or #menu.tab ~= 3 then fail("候选菜单应有 2 候选 + 手动项") end
+    menu.tab[1].callback()
+    if instance:getCityName() ~= "苏州" or instance:getCity().lat ~= 31.30 then
+        fail("候选选中没写进当前城市")
+    end
+    if #instance:customCities() ~= 1 then fail("自定义城市没落盘") end
+
+    -- 4) 重名：内置城市不能被同名自定义覆盖
+    instance:addCustomCity()
+    submit("北京")
+    if instance:getCityName() ~= "苏州" then fail("重名时改动了当前城市") end
+    if #instance:customCities() ~= 1 then fail("重名城市被写进设置了") end
+    UIManager:close(UIManager:_top())
+
+    -- 5) 空结果 → 转手动；越界不落盘，合法才存
+    _G.STUB_GEOCODE_EMPTY = true
+    instance:addCustomCity()
+    submit("Nowhere")
+    _G.STUB_GEOCODE_EMPTY = nil
+    local manual = UIManager:_top()
+    if not manual or not manual.buttons or manual.title ~= T("手动输入坐标") then
+        fail("查不到时没转手动输入")
+    end
+    local cnt = #instance:customCities()
+    manual.input = "Nowhere,999,10"
+    manual.buttons[1][2].callback()
+    if #instance:customCities() ~= cnt then fail("越界坐标被写进设置了") end
+    UIManager:close(UIManager:_top())
+
+    instance:promptManualCity("Nowhere")
+    manual = UIManager:_top()
+    manual.input = "Nowhere,10.5,20.5"
+    manual.buttons[1][2].callback()
+    if instance:getCityName() ~= "Nowhere" then fail("手动坐标没生效") end
+    if not instance:getCity().global then fail("海外坐标没标 global") end
+
+    -- 6) 长按删除：删掉当前城市要退回北京
+    local removed = false
+    for _, it in ipairs(instance:genCustomCityMenu()) do
+        if it.text == "Nowhere" and it.hold_callback then
+            it.hold_callback()
+            removed = true
+            break
+        end
+    end
+    if not removed then fail("自定义城市菜单没有长按删除") end
+    local confirm = UIManager:_top()
+    if not confirm or not confirm.ok_callback then fail("删除没弹确认框") end
+    confirm.ok_callback()
+    if instance:getCityName() ~= "北京" then fail("删掉当前城市后没退回北京") end
+    if #instance:customCities() ~= 1 then fail("删除没生效") end
+
+    -- 清理：本用例加的苏州也删掉，后面用例都假定内置北京
+    instance:removeCustomCity({ name = "苏州" })
+    instance:setCity("北京")
+    EVENTS[#EVENTS + 1] = "== 自定义城市：候选/空结果/失败 + 重名/越界/删除全通过 =="
+end)()
+
+-- ============ 查询提示：联网前先弹「请稍后」，下一 tick 才查，查完关提示 ============
+; (function()
+    local function fail(msg) print("[FAIL] " .. msg); os.exit(1) end
+    local TIP = T("正在查询城市清单，请稍后…")
+
+    -- 弹框点保存后、定时器尚未驱动时，栈顶应是提示而不是候选菜单
+    instance:addCustomCity()
+    local dlg = UIManager:_top()
+    dlg.input = "Shenzhen"
+    dlg.buttons[1][2].callback()
+    local tip = UIManager:_top()
+    if not tip or tip.text ~= TIP then
+        fail("查询城市前没先弹「请稍后」提示：" .. tostring(tip and tip.text))
+    end
+
+    -- 驱动定时器后提示应被关掉，栈上是候选菜单
+    UIManager:_runTimers()
+    local menu = UIManager:_top()
+    if not menu or not menu.tab or #menu.tab ~= 3 then
+        fail("查询完成后没弹候选菜单")
+    end
+    -- 清场：关候选、把测试城市删回内置态
+    UIManager:close(menu)
+    if menu.tab[1].callback then menu.tab[1].callback() end
+    instance:removeCustomCity({ name = "苏州" })
+    instance:setCity("北京")
+
+    -- 英文界面文案必须走 i18n 词条，不能落回中文
+    local old_lang = G_reader_settings:readSetting("dashboard_lang")
+    G_reader_settings:saveSetting("dashboard_lang", "en")
+    if T("正在查询城市清单，请稍后…") == "正在查询城市清单，请稍后…" then
+        fail("英文模式下查询提示没翻译")
+    end
+    if old_lang == nil then G_reader_settings:delSetting("dashboard_lang")
+    else G_reader_settings:saveSetting("dashboard_lang", old_lang) end
+    EVENTS[#EVENTS + 1] = "== 查询提示：先上屏/查完关闭/中英文案全通过 =="
+end)()
+
+-- ============ 虚拟键盘护栏：录入期间关掉按键高亮/滑动，关闭后还原 ============
+-- KOReader 2026.07 键盘在按键未布局时刷新高亮会崩回书架（真机输入城市名复现）。
+-- 护栏靠 promptOneLine 统一施加，这里钉住「弹框即禁用、关闭即还原、原值保留」。
+; (function()
+    local function fail(msg) print("[FAIL] " .. msg); os.exit(1) end
+    local F_KEY, S_KEY = "flash_keyboard", "keyboard_swipes_enabled"
+
+    -- 原值为 true：录入期间必须是 false，关闭后恢复 true
+    G_reader_settings:saveSetting(F_KEY, true)
+    G_reader_settings:saveSetting(S_KEY, true)
+    instance:promptOneLine{ title = "护栏", onSave = function() end }
+    if not G_reader_settings:isFalse(F_KEY) or not G_reader_settings:isFalse(S_KEY) then
+        fail("弹输入框期间未禁用键盘高亮/滑动")
+    end
+    UIManager:close(UIManager:_top())
+    if not G_reader_settings:isTrue(F_KEY) or not G_reader_settings:isTrue(S_KEY) then
+        fail("关闭输入框后没把键盘设置恢复成 true")
+    end
+
+    -- 原值未设置：关闭后要删回 nil，不能留下 false 影响用户全局
+    G_reader_settings:delSetting(F_KEY)
+    G_reader_settings:delSetting(S_KEY)
+    instance:promptOneLine{ title = "护栏", onSave = function() end }
+    if not G_reader_settings:isFalse(F_KEY) or not G_reader_settings:isFalse(S_KEY) then
+        fail("原值未设置时弹框也没禁用")
+    end
+    UIManager:close(UIManager:_top())
+    if G_reader_settings:readSetting(F_KEY) ~= nil
+        or G_reader_settings:readSetting(S_KEY) ~= nil then
+        fail("原值未设置时关闭后应删回 nil，别留下 false")
+    end
+    EVENTS[#EVENTS + 1] = "== 虚拟键盘护栏：录入期间禁用 + 关闭还原（true/未设置两态）全通过 =="
 end)()
 
 -- ============ 时钟基准：设备有没有系统时区，算法要分两条路 ============
@@ -3417,24 +3641,50 @@ EVENTS[#EVENTS + 1] = "== 未配置提示：缺凭据弹一次，配好后不再
 -- ================= 分区组件与多语言（v2.44）
 
 -- 1) 没有设置时，三区必须回落到默认组件
--- v2.53 起 B 区默认是 today_actions（今日行动），不再是 lunar_term / calendar：
--- 面积最大的一块留给「今天要做什么」，农历仍可在菜单里选回来。
+-- v3.7 起 B 区默认是 countdown（倒数日），今日行动组件已删除：
+-- 面积最大的一块留给置顶大字 + 列表，待办仍可在菜单里选回来。
 -- v2.62 起横屏 C 区默认是在读卡（原侧栏三合一）；侧栏仍可在菜单里选回来。
 local lay = instance:getZoneLayout()
-if lay.portrait.A ~= "clock_weather" or lay.portrait.B ~= "today_actions"
+if lay.portrait.A ~= "clock_weather" or lay.portrait.B ~= "countdown"
     or lay.portrait.C ~= "stats_cells" or lay.landscape.A ~= "clock_weather"
-    or lay.landscape.B ~= "today_actions" or lay.landscape.C ~= "reading_now" then
+    or lay.landscape.B ~= "countdown" or lay.landscape.C ~= "reading_now" then
     print("[FAIL] 无设置时没有回落到默认分区")
     os.exit(1)
 end
 
--- 2) 脏数据 / 越区组件都要回落：side_panel 不许进竖屏 B，calendar 不许进横屏 C
+-- 2) v3.17：竖屏 A/B 等高同宽，备选集合必须完全一致（防止白名单再次漂移）。
+-- 用闭包包住，避免主 chunk 的 local 寄存器超过 200。
+(function()
+    local function idset(zone)
+        local set = {}
+        for _, id in ipairs(instance:componentIdsFor("portrait", zone)) do set[id] = true end
+        return set
+    end
+    local set_a, set_b = idset("A"), idset("B")
+    local n_a, n_b, diff = 0, 0, {}
+    for id in pairs(set_a) do
+        n_a = n_a + 1
+        if not set_b[id] then diff[#diff + 1] = id .. " 仅 A" end
+    end
+    for id in pairs(set_b) do
+        n_b = n_b + 1
+        if not set_a[id] then diff[#diff + 1] = id .. " 仅 B" end
+    end
+    if n_a ~= 12 or n_b ~= 12 or #diff > 0 then
+        print(string.format("[FAIL] 竖屏 A/B 备选集合应相同且各 12 个，实际 A=%d B=%d：%s",
+            n_a, n_b, table.concat(diff, "、")))
+        os.exit(1)
+    end
+end)()
+EVENTS[#EVENTS + 1] = "== 竖屏 A/B 备选集合一致：各 12 个组件 =="
+
+-- 3) 脏数据 / 越区组件都要回落：side_panel 不许进竖屏 B，calendar 不许进横屏 C
 G_reader_settings:saveSetting("dashboard_components", {
     portrait = { A = "nope", B = "side_panel", C = "calendar" },
     landscape = { A = "lunar_term", B = "side_panel", C = "calendar" },
 })
 local lay2 = instance:getZoneLayout()
-if lay2.portrait.A ~= "clock_weather" or lay2.portrait.B ~= "today_actions"
+if lay2.portrait.A ~= "clock_weather" or lay2.portrait.B ~= "countdown"
     or lay2.portrait.C ~= "stats_cells" then
     print(string.format("[FAIL] 竖屏非法组件未回落：%s/%s/%s",
         lay2.portrait.A, lay2.portrait.B, lay2.portrait.C))

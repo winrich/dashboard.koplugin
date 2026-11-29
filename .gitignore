@@ -47,3 +47,7 @@ preview/_review/
 # 结论已写进 DEVELOPMENT.md（/dev/fb0 不等于屏幕、无系统时区时 RTC 即钟面时间等），
 # 脚本本身不必入库；需要复跑时从本地历史里取。
 tools/device_probe*.lua
+
+# ── 真机抓图工具：含设备内网 IP，一次性排查用，不入库 ──────────────
+# 与 device_probe 同类；结论已写进 DEVELOPMENT.md，脚本本身只对这台设备有意义。
+tools/capture_real_components.py

@@ -478,13 +478,13 @@ PRESETS = [
     dict(id="portrait-5", orient="portrait", title="倒数日与待办 · 时钟天气 / 倒数日 / 待办",
          zones=["clock_weather", "countdown", "todo",
                 "clock_weather", "countdown", "todo"]),
-    # ---------------- v2.53：今日行动（新默认 B 区） ----------------
-    dict(id="portrait-6", orient="portrait", title="今日行动 · 时钟天气 / 今日行动 / 日月",
-         zones=["clock_weather", "today_actions", "sun_moon",
-                "clock_weather", "today_actions", "sun_moon"]),
-    dict(id="landscape-6", orient="landscape", title="今日行动 · 时钟天气 / 今日行动 / 侧栏",
-         zones=["clock_weather", "today_actions", "side_panel",
-                "clock_weather", "today_actions", "side_panel"]),
+    # ---------------- v3.7：倒数日（新默认 B 区，今日行动已删） ----------------
+    dict(id="portrait-6", orient="portrait", title="倒数日 · 时钟天气 / 倒数日 / 日月",
+         zones=["clock_weather", "countdown", "sun_moon",
+                "clock_weather", "countdown", "sun_moon"]),
+    dict(id="landscape-6", orient="landscape", title="倒数日 · 时钟天气 / 倒数日 / 侧栏",
+         zones=["clock_weather", "countdown", "side_panel",
+                "clock_weather", "countdown", "side_panel"]),
     dict(id="landscape-5", orient="landscape", title="大钟与待办 · 大字时钟 / 倒数日 / 待办",
          zones=["clock_big", "countdown", "todo",
                 "clock_big", "countdown", "todo"]),
@@ -493,9 +493,9 @@ PRESETS = [
 # README 首图用的排法，不属于上面五套预设：竖屏「时钟天气 / 农历节气 / 三格」。
 # 横屏首图就是 landscape-1（zones 一模一样），出完图拷一份改名 landscape.png。
 MAIN_PORTRAIT = dict(id="portrait", orient="portrait",
-                     title="主推 · 时钟天气 / 今日行动 / 三格",
-                     zones=["clock_weather", "today_actions", "stats_cells",
-                            "clock_weather", "today_actions", "stats_cells"])
+                     title="主推 · 时钟天气 / 倒数日 / 三格",
+                     zones=["clock_weather", "countdown", "stats_cells",
+                            "clock_weather", "countdown", "stats_cells"])
 
 # 倒数日 / 待办样例。第二个字段是「距今天几天」，出图时现算日期。
 AGENDA = {
