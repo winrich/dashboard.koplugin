@@ -3678,10 +3678,36 @@ end
 end)()
 EVENTS[#EVENTS + 1] = "== 竖屏 A/B 备选集合一致：各 12 个组件 =="
 
--- 3) 脏数据 / 越区组件都要回落：side_panel 不许进竖屏 B，calendar 不许进横屏 C
+-- v3.21：横屏 B/C 备选合并为 11 个，两区集合必须完全一致（宽度也等宽）。
+(function()
+    local function idset(zone)
+        local set = {}
+        for _, id in ipairs(instance:componentIdsFor("landscape", zone)) do set[id] = true end
+        return set
+    end
+    local set_b, set_c = idset("B"), idset("C")
+    local n_b, n_c, diff = 0, 0, {}
+    for id in pairs(set_b) do
+        n_b = n_b + 1
+        if not set_c[id] then diff[#diff + 1] = id .. " 仅 B" end
+    end
+    for id in pairs(set_c) do
+        n_c = n_c + 1
+        if not set_b[id] then diff[#diff + 1] = id .. " 仅 C" end
+    end
+    if n_b ~= 11 or n_c ~= 11 or #diff > 0 then
+        print(string.format("[FAIL] 横屏 B/C 备选集合应相同且各 11 个，实际 B=%d C=%d：%s",
+            n_b, n_c, table.concat(diff, "、")))
+        os.exit(1)
+    end
+end)()
+EVENTS[#EVENTS + 1] = "== 横屏 B/C 备选集合一致：各 11 个组件 =="
+
+-- 3) 脏数据 / 越区组件都要回落：side_panel 不许进竖屏 B，
+--    横屏 A 专属组件（clock_weather / clock_big）不许塞进 B/C
 G_reader_settings:saveSetting("dashboard_components", {
     portrait = { A = "nope", B = "side_panel", C = "calendar" },
-    landscape = { A = "lunar_term", B = "side_panel", C = "calendar" },
+    landscape = { A = "lunar_term", B = "clock_weather", C = "clock_big" },
 })
 local lay2 = instance:getZoneLayout()
 if lay2.portrait.A ~= "clock_weather" or lay2.portrait.B ~= "countdown"
@@ -3690,7 +3716,8 @@ if lay2.portrait.A ~= "clock_weather" or lay2.portrait.B ~= "countdown"
         lay2.portrait.A, lay2.portrait.B, lay2.portrait.C))
     os.exit(1)
 end
-if lay2.landscape.A ~= "clock_weather" or lay2.landscape.C ~= "reading_now" then
+if lay2.landscape.A ~= "clock_weather" or lay2.landscape.B ~= "countdown"
+    or lay2.landscape.C ~= "reading_now" then
     print("[FAIL] 横屏越区组件未回落默认")
     os.exit(1)
 end

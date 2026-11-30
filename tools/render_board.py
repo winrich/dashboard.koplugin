@@ -19,6 +19,8 @@
     python tools/render_board.py en landscape   # 英文 + 只出横屏
     python tools/render_board.py portrait       # 只出竖屏（中文）
     python tools/render_board.py 2              # 只出第 2 套（所选语言）
+    python tools/render_board.py bc             # 横屏 B/C × 11 组件共 22 张效果图
+    python tools/render_board.py bc en          # 英文版 22 张
 """
 
 import atexit
@@ -441,7 +443,7 @@ def border(img, pad=0):
 # --------------------------------------------------------------------- 八套版面
 # 组件白名单（main.lua 的 COMPONENTS[].zones）决定哪些能进哪个区：
 #   竖屏 A 920×407 / B 920×505 / C 920×232
-#   横屏 A 1276×294 / B 630×553 / C 593×553
+#   横屏 A 1392×319 / B、C 等宽（v3.21 起，各 681/682×524，差 1px 给右卡）
 PRESETS = [
     # ---------------- 竖屏 ----------------
     dict(id="portrait-1", orient="portrait", title="经典 · 时钟天气 / 月历 / 三格",
@@ -497,6 +499,23 @@ MAIN_PORTRAIT = dict(id="portrait", orient="portrait",
                      zones=["clock_weather", "countdown", "stats_cells",
                             "clock_weather", "countdown", "stats_cells"])
 
+# v3.21：横屏 B/C 合并为同一份 11 组件合集、两卡等宽。
+# 每个组件各出一张 B 卡、一张 C 卡（另一卡保持默认），用来逐一确认新宽度下不裁切。
+BC_COMPONENTS = [
+    "lunar_term", "stats_cells", "calendar", "side_panel", "forecast_week",
+    "reading_now", "sun_moon", "air_detail", "battery_net", "countdown", "todo",
+]
+
+
+def bc_preset(zone, component):
+    """横屏下半区把某个组件放在 B 或 C，另一卡保留默认组件。"""
+    b = component if zone == "B" else "countdown"
+    c = component if zone == "C" else "reading_now"
+    return dict(id=f"bc-{zone.lower()}-{component}", orient="landscape",
+                title=f"横屏 {zone} × {component}",
+                zones=["clock_weather", "countdown", "stats_cells",
+                       "clock_weather", b, c])
+
 # 倒数日 / 待办样例。第二个字段是「距今天几天」，出图时现算日期。
 AGENDA = {
     "events": [
@@ -537,7 +556,7 @@ AGENDA_EN = {
 POWER, WIFI, READING = "58", "on", "1"
 
 
-def render(preset, lang="zh"):
+def render(preset, lang="zh", name=None, out_dir=None):
     rot = 0 if preset["orient"] == "portrait" else 1
     dw, dh = (NATIVE_W, NATIVE_H) if rot == 0 else (NATIVE_H, NATIVE_W)
     agenda = AGENDA_EN if lang == "en" else AGENDA
@@ -545,9 +564,9 @@ def render(preset, lang="zh"):
                  agenda_block(agenda))
     img = draw_items(items, dw, dh)
     img = border(img, pad=0)
-    out_dir = os.path.join(OUT_DIR, "en") if lang == "en" else OUT_DIR
+    out_dir = out_dir or (os.path.join(OUT_DIR, "en") if lang == "en" else OUT_DIR)
     os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, preset["id"] + ".png")
+    path = os.path.join(out_dir, (name or preset["id"]) + ".png")
     img.save(path, optimize=True)
     print(f"[OK] {lang} {preset['id']:<12} {dw}×{dh}  {len(items):>3} 个元素  {preset['title']}")
     return path
@@ -555,16 +574,29 @@ def render(preset, lang="zh"):
 
 def main():
     args = sys.argv[1:]
+    bc_mode = "bc" in args
     only_orient = None
     only_idx = None
     langs = []
     for a in args:
+        if a == "bc":
+            continue
         if a in ("portrait", "landscape"):
             only_orient = a
         elif a in ("zh", "en"):
             langs.append(a)
         elif a.isdigit():
             only_idx = int(a)
+    if bc_mode:
+        for lang in (langs or ["zh"]):
+            out_dir = os.path.join(OUT_DIR, "landscape_bc", lang)
+            os.makedirs(out_dir, exist_ok=True)
+            for zone in ("B", "C"):
+                for cid in BC_COMPONENTS:
+                    p = bc_preset(zone, cid)
+                    render(p, lang, out_dir=out_dir)
+            print(f"\n[{lang}] B/C 组件效果图 22 张，输出目录：{out_dir}")
+        return
     # 不指定语言时保持老行为：只出中文，不覆盖已有的英文图
     for lang in (langs or ["zh"]):
         done = 0

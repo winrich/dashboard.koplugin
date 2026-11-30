@@ -327,6 +327,7 @@ Delete the `koreader/plugins/dashboard.koplugin` folder. The plugin writes no st
 
 - v3.19: listed on App Store, with in-device install and update checks; bilingual install instructions added to both READMEs
 - v3.20: `_meta.lua` gained `name` / `version` to fix a false plugin-name clash during App Store install; both READMEs converted to plain Markdown to fix incomplete rendering inside App Store
+- v3.21: landscape cards B and C are now equal width (681 px each, with the odd pixel on the right to keep the A-card edge aligned). Both zones share one 11-component whitelist, so any component fits in either card. All 11 components were verified in both cards with 22 simulated and 22 on-device screenshots — no clipping or overflow
 
 ---
 

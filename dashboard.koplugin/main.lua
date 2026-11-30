@@ -268,7 +268,7 @@ end
 -- 版本号：显示在菜单「使用说明」那一项上。改动行为后一定同步改这里，
 -- 上机时一眼就能确认「装的到底是不是刚改的这份」（避免文件没覆盖到、
 -- 或者覆盖了但 KOReader 没重启，还在跑内存里的旧模块）。
-local DASHBOARD_VERSION = "3.20"
+local DASHBOARD_VERSION = "3.21"
 
 -- 唤醒宽限期：刚醒来的这几秒里先不拉天气。http.TIMEOUT 是 20 秒，三个接口
 -- 外加 LuaSec/socket.http 双通道，最坏能同步卡住一两分钟；而休眠之后天气必然过期，
@@ -838,7 +838,8 @@ local ZONE_DEFAULT = {
 --- 组件注册表。zones 按方向分别声明白名单（同一个组件在竖屏能进的区
 --- 和在横屏能进的区并不一样，例如侧栏只在横屏 C）。
 --- v3.17：竖屏 A/B 等高同宽，备选集合有意保持一致——A/B 能放的组件完全相同；
---- 竖屏 C 与横屏各区仍按各自宽度单独限定。
+--- v3.21：横屏 B/C 也合成同一个合集（11 个），两卡等宽，任一组件都能放进任一卡；
+--- 竖屏 C 与横屏 A 仍按各自宽度单独限定。
 --- build 存方法名而不是函数，避免在表构造时就要拿到 Dashboard 的方法。
 local COMPONENTS = {
     clock_weather = {
@@ -849,21 +850,21 @@ local COMPONENTS = {
         build = "compClockWeather",
     },
     lunar_term = {
-        -- 横屏 B 区在窄屏下只有 ~370px 内容宽，农历那行「丙午年 · 马年」加上
-        -- 大字位最少要 411px，只能留在更宽的 C 区（596px）。竖屏 A/B 不受影响。
-        label = "农历与节气", zones = { portrait = { "A", "B" }, landscape = { "C" } },
+        -- v3.21 起横屏 B/C 等宽（各约 685px，卡边框内约 681px），
+        -- 农历那行在两种宽度下都能完整显示，不再限定只能进 C。
+        label = "农历与节气", zones = { portrait = { "A", "B" }, landscape = { "B", "C" } },
         build = "compLunar",
     },
     stats_cells = {
-        label = "三格状态", zones = { portrait = { "C" }, landscape = { "C" } },
+        label = "三格状态", zones = { portrait = { "C" }, landscape = { "B", "C" } },
         build = "compStats",
     },
     calendar = {
-        label = "月历", zones = { portrait = { "A", "B" }, landscape = { "B" } },
+        label = "月历", zones = { portrait = { "A", "B" }, landscape = { "B", "C" } },
         build = "compCalendar",
     },
     side_panel = {
-        label = "侧栏三合一", zones = { portrait = {}, landscape = { "C" } },
+        label = "侧栏三合一", zones = { portrait = {}, landscape = { "B", "C" } },
         build = "compSidePanel",
     },
     -- ---- v2.45 新增 8 个 ----
@@ -884,11 +885,11 @@ local COMPONENTS = {
         build = "compToday3d",
     },
     forecast_week = {
-        label = "一周预报", zones = { portrait = { "A", "B" }, landscape = { "A", "B" } },
+        label = "一周预报", zones = { portrait = { "A", "B" }, landscape = { "A", "B", "C" } },
         build = "compWeek",
     },
     reading_now = {
-        label = "在读卡", zones = { portrait = { "A", "B", "C" }, landscape = { "C" } },
+        label = "在读卡", zones = { portrait = { "A", "B", "C" }, landscape = { "B", "C" } },
         build = "compReading",
     },
     sun_moon = {
@@ -904,7 +905,7 @@ local COMPONENTS = {
         build = "compAirDetail",
     },
     battery_net = {
-        label = "电量网络", zones = { portrait = { "C" }, landscape = { "C" } },
+        label = "电量网络", zones = { portrait = { "C" }, landscape = { "B", "C" } },
         build = "compBatteryNet",
     },
     -- ---- v2.47 新增 2 个 ----
@@ -974,10 +975,13 @@ end
 
 --- 横屏下半区宽度：左 B（7 个日历格宽）/ 右 C（吃掉剩余）。
 --- v2.53 起两张卡之间不画竖线，只留一段纸底空隙，所以不再扣 vline_w。
---- 横屏下半区宽度：左 B（7 个日历格宽）/ 右 C（吃掉剩余）。
+--- 横屏下半区宽度：左 B / 右 C 等宽（v3.21 起）。
 --- 入参是**整版心宽**（与 A 卡同宽），不是扣过内边距的可用宽：
 --- v2.53 传的是 avail，结果下半区总宽比 A 卡窄两个 card_pad，
 --- C 卡右沿比 A 卡缩进 50px，看着像 C 区右侧留白更多（其实是不齐）。
+--- v3.21：B/C 的备选组件合成同一个合集（11 个），任何组件都能放进任一张卡，
+--- 宽度再按旧日历格算法分（B 630 / C 593）就没有意义了。取旧值的平均数，
+--- 余下的 1px 给右卡，bw + gap + cw 仍严格等于 total，右沿继续与 A 卡对齐。
 function Dashboard:lowerWidths(total, S)
     local gap = math.floor(ZONE_SPEC.landscape.gap * S)
     local right_min = math.floor(330 * S)
@@ -992,7 +996,8 @@ function Dashboard:lowerWidths(total, S)
         cw = math.min(min_c, total - gap - math.floor(140 * S))
         bw = total - gap - cw
     end
-    return bw, cw
+    local avg = math.floor((bw + cw) / 2)
+    return avg, total - gap - avg
 end
 
 -- ------------------------------------------------------------------ 生命周期
@@ -5527,9 +5532,9 @@ function Dashboard:compLunar(ctx, w, h, k)
     local big_txt = I18n.lunarMonthDay(ctx.lunar)
     if I18n.lang() == "en" then
         -- 英文这两段都长（Month 10, Day 4 / Year of the Horse），并排要 1200 px，
-        -- 竖屏 920 放不下，横屏 B 区 630 更放不下。改成三段居中竖排：
-        -- 宽度只取决于最长的一行，且总高比原来两行 side 还略低。
-        -- 横屏中栏只有 630 宽（竖屏 920），54 号的 "Month 10, Day 4" 要 800，
+        -- 竖屏 920 放不下，横屏下半区两卡等宽（v3.21，约 680）更放不下。
+        -- 改成三段居中竖排：宽度只取决于最长的一行，且总高比原来两行 side 还略低。
+        -- 横屏下半区卡只有 680 左右宽（竖屏 920），54 号的 "Month 10, Day 4" 要 800，
         -- 靠 max_width 会折成两行（"Month 10, Day" / "4"），很难看。
         -- 所以先按宽度逐档降字号，降到 30 号仍放不下才退回折行兜底。
         local big_px = math.floor(54 * k)
