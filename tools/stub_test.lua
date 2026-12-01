@@ -809,6 +809,26 @@ function powerd:isCharging() return self.charging end
 function Device:getPowerDevice() return powerd end
 _G.STUB_POWERD = powerd
 
+-- v3.22 桩：LuaSocket 的最小替身。真机 localIpAddress() 走
+-- udp:setpeername + getsockname；桩里让 getsockname 吐一个固定 IP，
+-- 这样「已连接→显示 IP」的展示逻辑可测，且不需要真的网络/进程。
+-- 只有 out.ip 被设了才让 setpeername 成功，模拟无路由时失败。
+do
+    local FakeUdp = {}
+    function FakeUdp:setpeername() return _G.STUB_IP and true or nil, "no route" end
+    function FakeUdp:getsockname() return _G.STUB_IP or "127.0.0.1" end
+    function FakeUdp:close() end
+    package.preload["socket"] = function()
+        return { udp = function() return FakeUdp end }
+    end
+end
+
+-- v3.22 桩：sysfs 剩余时长。真机读 /sys/class/power_supply/*/time_to_*，
+-- Windows 桩上没有这些文件；直接把实例方法替换成读 STUB_MINUTES，
+-- 让展示层（fmtDuration / note 位）可测。nil = 取不到 = 不显示。
+_G.STUB_MINUTES = nil
+_STUB_ORIG_BATT_TIME = nil  -- 在 instance 建好后保存原方法
+
 -- GestureRange / DepGraph 桩：registerTouchZones 内部要用，桩件里不需要真正的几何匹配
 local GestureRange = {}
 function GestureRange:new(o)
@@ -1074,6 +1094,15 @@ do
         NetworkMgr.isConnected = function() return _env_wifi == "on" end
     end
 
+    -- v3.22：出图时注入 IP 与剩余分钟数，让电量网络卡能画出真机效果
+    local _env_ip = os.getenv("STUB_IP")
+    if _env_ip and _env_ip ~= "" and _env_ip ~= "none" then _G.STUB_IP = _env_ip end
+    local _env_min = os.getenv("STUB_MINUTES")
+    if _env_min and _env_min ~= "" then
+        local n = tonumber(_env_min)
+        if n and n > 0 then _G.STUB_MINUTES = n end
+    end
+
     if os.getenv("STUB_READING") then
         -- 书名跟语言走：README.en.md 的图里不能出现中文（STUB_LANG 在文件后面才读，
         -- 这里直接查环境变量，别依赖后面的 _env_lang）
@@ -1188,6 +1217,9 @@ EVENTS[#EVENTS + 1] = "== gzip 解压链路已接管（非 gzip 直通分支已�
 instance = plugin:new{}
 instance.path = plugin_dir
 instance.ui = { menu = { registerToMainMenu = function() end } }
+-- v3.22：把电量时长读数接到桩钩子上（默认 nil = 不显示，不改现有画面）
+_STUB_ORIG_BATT_TIME = instance.batteryTimeMinutes
+function instance:batteryTimeMinutes(charging) return _G.STUB_MINUTES end
 -- v2.68：ReaderView 的 onSetRotationMode（真机 readerview.lua:892）。
 -- 它做的事是「方向真的变了才调 Screen:setRotationMode，然后 SetDimensions → 重排」，
 -- 这里如实复现前半段并计数，用来断言退出看板时阅读页的重排确实被通知到了。
@@ -2669,6 +2701,42 @@ if not has_hint then
 end
 EVENTS[#EVENTS + 1] = string.format("== 电量显示：%s / 提示：%s ==",
     tostring(pct_text), tostring(hint_text))
+
+-- v3.22：注入了桩钩子的场合做逻辑层断言——验证 netInfo 汇总 + fmtDuration 格式化。
+-- 这里不能扫 RECORD：主流程走到这里时当前 STUB_ZONES 的画面还没绘制（FRAME 在文件末尾），
+-- RECORD 里是前面历史用例的记录。画面展示交给 render_board 出图 + 人工核对。
+-- 用独立 do 块，避免新增局部变量把主 chunk 顶过 200 上限。
+do
+    local want_min, want_ip = _G.STUB_MINUTES, _G.STUB_IP
+    local ni = instance:netInfo()
+    if want_min and want_min > 0 then
+        if ni.time_min ~= want_min then
+            print("[FAIL] netInfo 没带上剩余时长（期望 " .. tostring(want_min)
+                .. "，实得 " .. tostring(ni.time_min) .. "）")
+            os.exit(1)
+        end
+        local golden = instance:fmtDuration(nil, want_min)
+        if golden == "" or not golden:find("%d", 1) then
+            print("[FAIL] fmtDuration 输出异常：" .. tostring(golden))
+            os.exit(1)
+        end
+        EVENTS[#EVENTS + 1] = "== 电量剩余时长逻辑：netInfo=" .. tostring(ni.time_min)
+            .. " 展示=" .. tostring(golden) .. " =="
+    end
+    if want_ip then
+        if ni.connected ~= true or ni.ip ~= want_ip then
+            print("[FAIL] 已连接但 netInfo 没带上 IP（期望 " .. tostring(want_ip)
+                .. "，实得 connected=" .. tostring(ni.connected) .. " ip=" .. tostring(ni.ip) .. "）")
+            os.exit(1)
+        end
+        EVENTS[#EVENTS + 1] = "== 网络 IP 逻辑：" .. tostring(ni.ip) .. " =="
+    end
+    -- 未连接时不应取 IP（避免无谓 UDP 建连），也验证一下
+    if not want_ip and ni.connected ~= true and ni.ip ~= nil then
+        print("[FAIL] 未连接却带上了 IP：" .. tostring(ni.ip))
+        os.exit(1)
+    end
+end
 
 -- 检查总高度是否溢出屏幕（用当前实际屏幕尺寸：转屏后宽高会互换）
 local VW, VH = screen.getWidth(), screen.getHeight()

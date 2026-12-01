@@ -268,7 +268,7 @@ end
 -- 版本号：显示在菜单「使用说明」那一项上。改动行为后一定同步改这里，
 -- 上机时一眼就能确认「装的到底是不是刚改的这份」（避免文件没覆盖到、
 -- 或者覆盖了但 KOReader 没重启，还在跑内存里的旧模块）。
-local DASHBOARD_VERSION = "3.21"
+local DASHBOARD_VERSION = "3.22"
 
 -- 唤醒宽限期：刚醒来的这几秒里先不拉天气。http.TIMEOUT 是 20 秒，三个接口
 -- 外加 LuaSec/socket.http 双通道，最坏能同步卡住一两分钟；而休眠之后天气必然过期，
@@ -3233,6 +3233,81 @@ function Dashboard:readingFacts(info, stats)
     return f
 end
 
+--- v3.22 电量网络组件新增两项读数，都遵循「取不到就不显示，绝不猜」：
+---  1) 预计剩余/充满时长：Kindle 各机型 sysfs 节点名不一致，逐个候选路径
+---     pcall 试读，取第一个有效值。单位是分钟，负数/超大值一律丢弃。
+---  2) 本机 IP：走 LuaSocket 的 UDP「设默认对端再取本地地址」技巧，不发包、
+---     不依赖 busybox 命令、不需要 ffi；回环/链路本地地址一律丢弃。
+--- 两层都加 TTL 缓存：sysfs 读文件与 socket 建连都不贵，但设置面板等非渲染
+--- 路径会绕过 ctxNet 直接调 netInfo，缓存能挡住这类高频重复调用。
+local BATTERY_TIME_TTL = 600
+local LOCAL_IP_TTL = 30
+local BATT_TIME_FILES_DRAIN = {
+    "/sys/class/power_supply/battery/time_to_empty_now",
+    "/sys/class/power_supply/battery/time_to_empty_avg",
+    "/sys/class/power_supply/BAT0/time_to_empty_now",
+}
+local BATT_TIME_FILES_CHARGE = {
+    "/sys/class/power_supply/battery/time_to_full_now",
+    "/sys/class/power_supply/battery/time_to_full_avg",
+    "/sys/class/power_supply/BAT0/time_to_full_now",
+}
+
+function Dashboard:batteryTimeMinutes(charging)
+    local now = os.time()
+    local c = self._batt_time_cache
+    if c and c.ts and c.charging == charging and now - c.ts >= 0
+        and now - c.ts < BATTERY_TIME_TTL then
+        return c.minutes
+    end
+    local minutes
+    local paths = charging and BATT_TIME_FILES_CHARGE or BATT_TIME_FILES_DRAIN
+    for _, path in ipairs(paths) do
+        local ok, v = pcall(function()
+            local f = io.open(path, "r")
+            if not f then return nil end
+            local line = f:read("*l")
+            f:close()
+            local n = tonumber(line)
+            -- 内核给的是秒；<0 表示未知，>100 万秒（约 11 天）视为坏值
+            if not n or n < 0 or n > 1000000 then return nil end
+            return math.floor(n / 60 + 0.5)
+        end)
+        if ok and v then minutes = v; break end
+    end
+    self._batt_time_cache = { ts = now, charging = charging, minutes = minutes }
+    return minutes
+end
+
+function Dashboard:localIpAddress()
+    local now = os.time()
+    local c = self._ip_cache
+    if c and c.ts and now - c.ts >= 0 and now - c.ts < LOCAL_IP_TTL then
+        return c.ip
+    end
+    local ip
+    local ok, addr = pcall(function()
+        local has_socket, socket = pcall(require, "socket")
+        if not has_socket or not socket then return nil end
+        local u = socket.udp()
+        if not u then return nil end
+        -- 设默认对端只做路由查找，不发包；失败（无路由）就当没连上
+        local set_ok = pcall(function() u:setpeername("8.8.8.8", 53) end)
+        if not set_ok then u:close(); return nil end
+        local a = u:getsockname()
+        u:close()
+        if type(a) ~= "string" then return nil end
+        -- 回环 / 全零 / 链路本地都不是可用的局域网地址
+        if a == "127.0.0.1" or a == "0.0.0.0" or a:sub(1, 8) == "169.254." then
+            return nil
+        end
+        return a
+    end)
+    if ok then ip = addr end
+    self._ip_cache = { ts = now, ip = ip }
+    return ip
+end
+
 --- 电量与网络状态。网络部分全走 pcall：KOReader 的 NetworkMgr 在不同版本上
 --- 方法名有出入，取不到就只显示电量那一半，不影响整块。
 function Dashboard:netInfo()
@@ -3247,6 +3322,9 @@ function Dashboard:netInfo()
     if on ~= nil then info.wifi_on = on and true or false end
     local conn = call("isConnected")
     if conn ~= nil then info.connected = conn and true or false end
+    -- v3.22：时长与连网无关，照常读；IP 只在已连接时取，避免断网时 UDP 建连开销
+    info.time_min = self:batteryTimeMinutes(charging)
+    if info.connected then info.ip = self:localIpAddress() end
     return info
 end
 
@@ -6626,11 +6704,44 @@ function Dashboard:compBatteryNet(ctx, w, h, k)
         mkPad(math.floor(14 * S), 1),
         self:makeNum(ctx, cap and string.format("%d%%", cap) or "--", 28),
     }
+
+    -- v3.22 新增两项脚注，都放进既有的 note 位（不新增行、不改格子结构）：
+    --   电量格：充电中 → 「充满 约Xh」；放电 → 「剩余 Xh Ym」/「剩余 约Xd」
+    --   网络格：已连接 → IP；未连接/取不到 → 留空（零值不印）
+    -- 这里的分钟数来自 netInfo 的缓存读数，不额外读设备。
+    local battery_note
+    local mins = net.time_min
+    if net.charging then
+        battery_note = T("充电中")
+        if mins and mins > 0 then
+            battery_note = battery_note .. "  " .. self:fmtDuration(ctx, mins)
+        end
+    elseif mins and mins > 0 then
+        battery_note = T("剩余") .. " " .. self:fmtDuration(ctx, mins)
+    end
+    local net_note = net.connected and net.ip or nil
+
     local items = {
-        { T("电量"), battery, net.charging and T("充电中") or nil },
-        { T("网络"), wifi, nil },
+        { T("电量"), battery, battery_note },
+        { T("网络"), wifi, net_note },
     }
     return self:buildStatCells(ctx, w, items, h)
+end
+
+--- 把分钟数压成适合脚注位的一串短时长：不足 1 小时用「Xm」，
+--- 否则「Xh Ym」，超过一天用「Xd Yh」。只拼数字与单位，单位走 T() 可翻译；
+--- 整句不做键，这样 i18n_check 静态扫描能覆盖到每个词条。
+function Dashboard:fmtDuration(ctx, mins)
+    if not mins or mins <= 0 then return "" end
+    if mins < 60 then
+        return string.format("%d%s", math.floor(mins), T("分"))
+    elseif mins < 24 * 60 then
+        return string.format("%d%s %d%s", math.floor(mins / 60), T("小时"),
+            math.floor(mins % 60), T("分"))
+    else
+        return string.format("%d%s %d%s", math.floor(mins / (24 * 60)), T("天"),
+            math.floor((mins % (24 * 60)) / 60), T("小时"))
+    end
 end
 
 -- ---------------------------------------------------------------- 倒数日 / 待办

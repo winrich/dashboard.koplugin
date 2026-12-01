@@ -556,12 +556,12 @@ AGENDA_EN = {
 POWER, WIFI, READING = "58", "on", "1"
 
 
-def render(preset, lang="zh", name=None, out_dir=None):
+def render(preset, lang="zh", name=None, out_dir=None, extra_env=None):
     rot = 0 if preset["orient"] == "portrait" else 1
     dw, dh = (NATIVE_W, NATIVE_H) if rot == 0 else (NATIVE_H, NATIVE_W)
     agenda = AGENDA_EN if lang == "en" else AGENDA
     items = grab(NATIVE_W, NATIVE_H, rot, preset["zones"], lang, POWER, WIFI, READING,
-                 agenda_block(agenda))
+                 agenda_block(agenda), extra_env=extra_env)
     img = draw_items(items, dw, dh)
     img = border(img, pad=0)
     out_dir = out_dir or (os.path.join(OUT_DIR, "en") if lang == "en" else OUT_DIR)
@@ -575,11 +575,12 @@ def render(preset, lang="zh", name=None, out_dir=None):
 def main():
     args = sys.argv[1:]
     bc_mode = "bc" in args
+    batnet_mode = "batnet" in args
     only_orient = None
     only_idx = None
     langs = []
     for a in args:
-        if a == "bc":
+        if a in ("bc", "batnet"):
             continue
         if a in ("portrait", "landscape"):
             only_orient = a
@@ -596,6 +597,31 @@ def main():
                     p = bc_preset(zone, cid)
                     render(p, lang, out_dir=out_dir)
             print(f"\n[{lang}] B/C 组件效果图 22 张，输出目录：{out_dir}")
+        return
+    if batnet_mode:
+        # v3.22 电量网络卡：竖屏 C + 横屏 B/C 各一张，验证新增的剩余时长与 IP
+        # 注入 5 小时 30 分的剩余时长与一个示例 IP（RFC 5737 文档段），覆盖两种布局宽度
+        inject = dict(STUB_IP="192.0.2.24", STUB_MINUTES="330")  # secret-check: allow
+        presets = [
+            dict(id="batnet-portrait-C", orient="portrait",
+                 title="竖屏 C · 电量网络",
+                 zones=["clock_weather", "countdown", "battery_net",
+                        "clock_weather", "countdown", "battery_net"]),
+            dict(id="batnet-landscape-B", orient="landscape",
+                 title="横屏 B · 电量网络",
+                 zones=["clock_weather", "countdown", "stats_cells",
+                        "clock_weather", "battery_net", "reading_now"]),
+            dict(id="batnet-landscape-C", orient="landscape",
+                 title="横屏 C · 电量网络",
+                 zones=["clock_weather", "countdown", "stats_cells",
+                        "clock_weather", "countdown", "battery_net"]),
+        ]
+        for lang in (langs or ["zh"]):
+            out_dir = os.path.join(OUT_DIR, "battery_net", lang)
+            os.makedirs(out_dir, exist_ok=True)
+            for p in presets:
+                render(p, lang, out_dir=out_dir, extra_env=inject)
+            print(f"\n[{lang}] 电量网络效果图 3 张，输出目录：{out_dir}")
         return
     # 不指定语言时保持老行为：只出中文，不覆盖已有的英文图
     for lang in (langs or ["zh"]):
