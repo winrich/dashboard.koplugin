@@ -85,6 +85,29 @@ def lint_cdata_compare():
     return True
 
 
+def lint_gzip_cap():
+    """gzip 解压必须有绝对输出上限（解压 bomb 防护）。
+    旧逻辑 cap=#data*10、guard 64 次，损坏/篡改响应可放大数百倍，KPW3 低内存上有
+    OOM 风险。桩件的 gzip 走 Python 替换实现，测不到 Lua 侧，故静态兜底。
+    """
+    print("=========== 0b) gzip 解压上限防回归 ===========")
+    path = os.path.join(PLUGIN, "dashboard_qweather.lua")
+    with open(path, encoding="utf-8") as f:
+        code = "\n".join(ln.split("--", 1)[0] for ln in f)  # 去行尾注释
+    checks = (
+        (r"local\s+MAX_GZIP_OUT\s*=\s*2\s*\*\s*1024\s*\*\s*1024", "2MB 上限常量"),
+        (r"local\s+cap\s*=\s*math\.min\(MAX_GZIP_OUT", "缓冲区钳制"),
+        (r"total\s*=\s*total\s*\+\s*produced", "输出累计"),
+        (r"total\s*>\s*MAX_GZIP_OUT", "超限检查"),
+    )
+    missing = [desc for pat, desc in checks if not re.search(pat, code)]
+    if missing:
+        print("[FAIL] gzip 解压上限防护缺失:", ", ".join(missing))
+        return False
+    print("[PASS] gzip 解压有 2MB 绝对上限（常量 + 缓冲钳制 + 累计检查）")
+    return True
+
+
 def lint_group_align():
     """HorizontalGroup 的 align 管垂直方向，真机只认 top/bottom/center。
 
@@ -361,13 +384,15 @@ if __name__ == "__main__":
     runtime = LuaRuntime(unpack_returned_tuples=True)
     ok0 = lint_cdata_compare()
     ok0b = lint_group_align()
+    ok0c = lint_gzip_cap()
     ok1 = syntax_check(runtime)
     ok2 = algo_check(runtime)
     ok3 = city_check(runtime)
     print("\n================ 结论 ================")
     print("cdata 判空:", "通过" if ok0 else "未通过")
     print("Group 对齐:", "通过" if ok0b else "未通过")
+    print("gzip 上限:", "通过" if ok0c else "未通过")
     print("语法检查:", "通过" if ok1 else "未通过")
     print("算法校验:", "通过" if ok2 else "未通过")
     print("城市时区:", "通过" if ok3 else "未通过")
-    sys.exit(0 if (ok0 and ok0b and ok1 and ok2 and ok3) else 1)
+    sys.exit(0 if (ok0 and ok0b and ok0c and ok1 and ok2 and ok3) else 1)

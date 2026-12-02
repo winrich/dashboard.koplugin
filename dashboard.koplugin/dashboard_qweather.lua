@@ -9,11 +9,10 @@
 认证：请求头 X-QW-Api-Key（不再用 ?key= 查询参数）
 Host：每个账号独立的 API Host，形如 abcxyz.qweatherapi.com
 
-两个必须处理的服务端行为（2026-11 实测确认）：
-  · 响应一律 Content-Encoding: gzip，即使请求头声明 Accept-Encoding: identity
-    也照压不误，所以必须自己解压。ffi 不可用时解压失败，此时返回明确错误，
-    界面显示「天气数据解压失败」，不会崩也不会静默显示旧数据。
-  · 湿度 humidity 是 0~1 的比例（旧 Open-Meteo 是百分比），要乘 100。
+两个必须处理的服务端行为：
+  · 响应一律 gzip 压缩（即使请求声明 identity），必须自己解压；ffi 不可用时
+    返回明确错误，界面显示「天气数据解压失败」，不静默显示旧数据。
+  · 湿度 humidity 是 0~1 的比例（Open-Meteo 是百分比），要乘 100。
 --]]
 
 local JSON = require("json")
@@ -24,10 +23,8 @@ local _ = require("gettext")
 
 http.TIMEOUT = 20
 
---- 一次取几天预报。
---- 为什么是 7：三日预报与一周预报两个组件共用这一份数据，取 7 天能同时喂饱；
---- 接口实测上限 10 天（days=15 返回 HTTP 400），取 7 不浪费也不越界。
---- 请求数与原来只取 1 天时相同，只是一个参数变大。
+--- 一次取几天预报：取 7 天供三日预报与一周预报共用，接口上限 10 天
+--- （days=15 返回 400）。请求数与取 1 天相同，只是参数变大。
 local FORECAST_DAYS = 7
 
 --- 污染物浓度的统一单位：CO 用 mg/m³，其余用 μg/m³。
@@ -150,9 +147,15 @@ local WINDOW_BITS_AUTO = 47
 local Z_OK = 0
 local Z_STREAM_END = 1
 
+-- 解压输出绝对上限 2MB（合法天气响应解压后不足 4KB）：
+-- 若按 #data*10 动态分配且循环放宽，损坏或被篡改的响应可借压缩炸弹放大到 OOM。
+local MAX_GZIP_OUT = 2 * 1024 * 1024
+
 local function inflate_gzip(libz, data)
     local ffi = require("ffi")
-    local cap = math.max(8192, #data * 10)
+    -- cap 也要钳住：否则输入本身很大时，光分配输出缓冲就已经 OOM，
+    -- 下面的累计检查根本来不及跑。
+    local cap = math.min(MAX_GZIP_OUT, math.max(8192, #data * 10))
     local out = ffi.new("unsigned char[?]", cap)
     local strm = ffi.new("dash_z_stream")
     strm.next_in = ffi.cast("const unsigned char *", data)
@@ -167,6 +170,7 @@ local function inflate_gzip(libz, data)
     end
 
     local parts = {}
+    local total = 0
     local guard = 0
     while true do
         guard = guard + 1
@@ -176,6 +180,11 @@ local function inflate_gzip(libz, data)
         end
         rc = libz.inflate(strm, 0)  -- Z_NO_FLUSH
         local produced = cap - tonumber(strm.avail_out)
+        total = total + produced
+        if total > MAX_GZIP_OUT then
+            libz.inflateEnd(strm)
+            return nil, "解压结果超过 2MB 上限"
+        end
         if produced > 0 then
             parts[#parts + 1] = ffi.string(out, produced)
             strm.next_out = out
@@ -339,8 +348,7 @@ end
 
 -- ------------------------------------------------------------------ 时间换算
 --- ISO8601 里的日期部分 -> { y, m, d }。
---- 接口的每日预报**没有 date 字段**（实测 v1 daily 只给 forecastStartTime），
---- 日期只能从这里取，不能想当然读 day.date。
+--- v1 daily 接口不返回 date 字段，日期只能从 ISO8601 的 forecastStartTime 取。
 function M.iso_date(iso)
     if type(iso) ~= "string" then return nil end
     local y, m, d = iso:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)")

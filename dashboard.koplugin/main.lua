@@ -115,31 +115,18 @@ end
 
 local COLOR_BLACK = Blitbuffer.COLOR_BLACK
 local COLOR_WHITE = Blitbuffer.COLOR_WHITE
--- COLOR_DARK_GRAY 在个别老版本上可能不存在，退化成黑色而不是崩掉
+-- 部分旧版无 COLOR_DARK_GRAY，回退到黑色
 local COLOR_GRAY = Blitbuffer.COLOR_DARK_GRAY or Blitbuffer.COLOR_BLACK
 
--- 墨阶（v2.53 起，v2.78 改成两套可切换的风格）。
--- 所有灰阶都取 17 的倍数：Carta 面板把任何灰度 floor 到 17 的倍数，
--- 写 0xE6 出来就是 0xDD、写 0xF2 出来是 0xEE。实测见 device-tools/calib/RESULTS.md。
---
--- **为什么要有「报纸黑白风」**（用户实测反馈：刷新时黑闪只出现在非黑非白的区域）：
---   E Ink 一次提交会把**这块区域里每个像素**都走一遍波形，驱动并不区分「这个像素
---   其实没变」。0xEE / 0xCC 这类中间灰要让粒子精确停在某个电位，波形必须多帧调制
---   而且会过冲（先冲深再回正），整片灰底一起重排，看上去就是"整块暗一下"。
---   纯白是稳态锚点，白→白几乎不动 —— 于是只剩黑字黑线在变，范围小、不刺眼。
---   反过来**不能大面积铺纯黑**：黑↔白位移最大，翻过来最跳。所以报纸风是
---   "白底黑字"，不是"黑底白字"。
---
---   "card"  浅灰卡片风（默认）：0xEE 纸底 + 0xFF 白卡 + 灰线，层次靠白卡与纸底的差
---   "paper" 报纸黑白风：0xFF 纯白底 + 0x00 黑框黑字，全屏只有两阶
---
--- 声明成**变量**而不是 local 常量：菜单切换后要立刻生效，而所有绘制函数在运行时
--- 读这些 upvalue，重新赋值就够了，不用重建任何控件。
+-- 灰阶取 17 的倍数：Carta 面板把灰度向下取整到 17 的倍数（0xE6→0xDD，0xF2→0xEE）。
+-- card：0xEE 纸底 + 0xFF 白卡 + 灰线，靠白卡与纸底的差做层次。
+-- paper：0xFF 纯白底 + 0x00 黑字，全屏两阶；白→白不驱动波形，黑闪只落在黑字区域。
+-- 用白底黑字而非黑底白字：黑白位移最大，大面积黑底翻转最跳。
+-- 声明为变量而非常量：applyUiStyle 运行时重写 upvalue 即可切换风格，无需重建控件。
 local COLOR_PAPER     = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_WHITE
 local COLOR_RULE      = Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_GRAY
 local COLOR_RULE_SOFT = Blitbuffer.COLOR_GRAY_D or Blitbuffer.COLOR_GRAY
--- 卡片边：比 RULE 深一档。0xCC 落在 0xEE 纸底上只有 2 档差，300ppi 的 1px 线太飘；
--- 0xBB 是 3 档，边"立"得住，又远没到黑线那种切断版面的程度。
+-- 卡片边比 RULE 深一档：0xCC 在 0xEE 纸底上仅差 2 档，300ppi 的 1px 线太飘；0xBB 差 3 档。
 local COLOR_CARD_EDGE = Blitbuffer.COLOR_GRAY_B or Blitbuffer.COLOR_LIGHT_GRAY
     or Blitbuffer.COLOR_GRAY
 local COLOR_INK1      = Blitbuffer.COLOR_GRAY_3 or Blitbuffer.COLOR_BLACK
@@ -149,9 +136,8 @@ local COLOR_INK3      = COLOR_GRAY
 local STYLE_CARD  = "card"
 local STYLE_PAPER = "paper"
 local ui_style    = STYLE_CARD
--- TRACK 单拎出来：它是「比例条的槽底」（填充用），不是一个线条颜色。
--- 报纸风下若沿用 RULE_SOFT(黑)，槽底与黑色填充同色，整条全黑看不出比例 ——
--- 所以报纸风的槽底取纯白（等于空槽），黑色只留给填充。
+-- TRACK 是比例条的槽底填充色，不是线条色。paper 风格下取纯白（空槽），
+-- 否则与黑色填充同色，整条全黑看不出比例。
 local PAPER, RULE, RULE_SOFT, CARD_EDGE, INK1, INK2, INK3, TRACK
 
 local function applyUiStyle(name)
@@ -176,13 +162,11 @@ local function applyUiStyle(name)
         INK3      = COLOR_INK3
     end
 end
--- 先按默认风格把 upvalue 填上：模块加载到 init() 之间若有人绘制，不能是 nil
+-- 模块加载到 init() 之间可能有绘制，先按默认风格填好 upvalue，避免 nil。
 applyUiStyle(STYLE_CARD)
 
--- 衬线字体：设备上 NotoSerif-Regular.ttf 只有拉丁字形，中文会回退到黑体。
--- 所以**只给纯数字串**用，且同一行不能有汉字（否则一行里两种字形打架）。
--- Font:getFace 对不在 fontmap 里的名字当文件名处理（frontend/ui/font.lua:279），
--- 不需要改 fontmap。
+-- NotoSerif-Regular.ttf 只有拉丁字形，中文会回退到黑体，因此只用于纯数字串、
+-- 且同一行不得混汉字。Font:getFace 把不在 fontmap 里的名字当文件名处理，无需改 fontmap。
 local FACE_SERIF = "NotoSerif-Regular.ttf"
 
 -- 插件自身目录（icons 相对此目录）
@@ -203,72 +187,38 @@ local POWER_KEYS = {
 
 local TICK_STEP = 5                  -- 时钟刷新粒度（分钟）
 local UPDATE_INTERVAL = 60 * 60      -- 天气拉取间隔（秒）
--- v2.70：这项的语义从「整屏闪一次的周期」改成「清残影的周期」。
--- 真正的整屏反白（full 波形）不再按这个周期发生，默认走「轻度」全屏 REAGL ——
--- 同样是整屏推一遍、同样能吃掉残影，但屏幕不反白，肉眼几乎看不到那一下。
+-- 清残影周期，不是整屏反白周期：到期走轻度全屏 REAGL，整屏推一遍吃掉残影但不反白。
 local FULL_REFRESH_PERIOD = 180      -- 清残影周期（分钟）
 local LOW_BATTERY_GUARD = 10         -- 电量低于此值：降频 + 停掉自动拉天气与全刷
 local LOW_BATTERY_TICK_STEP = 30     -- 低电时至少降到这么久一跳
 local FETCH_BACKOFF_MAX = 60 * 60    -- 无数据时重试退避的上限（秒）
 local BATTERY_CACHE_TTL = 600        -- 电量读数缓存（秒），避免每拍都去 lipc 取
--- v2.67：首绘/唤醒后补刷顶部一条，专治 Kindle 原生状态栏的残留。
--- **v2.77：这条补刷已按用户要求取消。** 它本身也是一个完整波形周期（≈450ms，
--- E Ink 单次提交的固定开销与区域高度无关），一开板就变成「整屏 450ms + 顶部 450ms」，
--- 耗时翻倍，用户明确不接受。代价：framework 迟到的原生状态栏偶尔在顶部压一行残影，
--- 下一次整屏刷新（开板/转屏/整点）就会带掉。
--- TOP_STRIP_DELAY 保留：它还负责「整屏那一刷到底有没有落地」的判定窗口。
+-- 顶部补刷已取消：多一次完整波形周期（≈450ms）会让开板耗时翻倍。
+-- 该常量现用于判定「整屏那一刷是否已落地」的时间窗口。
 local TOP_STRIP_DELAY = 0.9
 
 -- ---------------------------------------------------------------- 柔化刷新
--- 「闪」= 波形里的清屏相位：驱动先把整块区域推到黑或白，再画上新内容。
--- GC16 / GC16_FAST 带这个相位；ui(GC16_FAST+PARTIAL) 只是把清屏做快，闪还在。
---
--- 本机（PW3，isREAGL=yes）**不闪**的波形只有一个：waveform_partial = REAGL(8)
--- （frontend/device/kindle/device.lua:852-854）。KOReader 自己翻页用的就是它，
--- 用户实测翻页不闪 —— 这是最硬的证据。
---
--- 两个曾经踩过的坑，别再踩：
---  1) GL16(5)。PW3 的 EPDC 波形表里没有 GL16，传进去驱动会退回带清屏的波形，
---     所以 v2.71 的条带「每一块还是会黑闪」。KOReader 只在**非 REAGL** 机型上
---     才拿 GL16 当 partial（framebuffer_mxcfb.lua:861），PW3 不走那条分支。
---  2) UPDATE_MODE_FULL ≠ 闪。mxc_update:417 会把 REAGL 强制成 FULL，那只是
---     「整块重算」的更新模式，不代表反白；REAGL 波形本身没有清屏相位。
---     翻页不闪就是 REAGL+FULL 这个组合。
---
--- 所以：柔化刷新一律用 Screen.waveform_partial（PW3 上就是 REAGL），绕开
--- UIManager 直推，波形由机器自己声明，别的机型换上去也自动对。
+-- 「闪」来自波形的清屏相位：驱动先把区域推到黑或白再画新内容。
+-- GC16/GC16_FAST 带清屏相位；ui(GC16_FAST+PARTIAL) 只把清屏做快，闪仍在。
+-- REAGL 无清屏相位，是 PW3 上唯一不闪的波形，也是 KOReader 翻页所用波形。
+-- 不用 GL16：PW3 波形表没有它，驱动会退回带清屏的波形；KOReader 只在非 REAGL 机型用它。
+-- UPDATE_MODE_FULL 只是「整块重算」的更新模式，不等于反白；REAGL+FULL 组合仍不闪。
+-- 因此取 Screen.waveform_partial 绕开 UIManager 直推，波形由设备声明，换机型自动适配。
 local function softWaveform()
     local wf = Screen and Screen.waveform_partial
     if type(wf) == "number" and wf > 0 then return wf end
     return 8                         -- WAVEFORM_MODE_REAGL，兜底
 end
 
--- ====================================================== E Ink 刷新的硬事实（实测）
---
--- v2.75 真机日志（PW3，1072x1448，400 条横带）：
---     wipe 1072x1448 -> 362 条 x 4 行，用时 164.00s（每条 453.0ms）
---
--- 结论一：**一次 SEND_UPDATE 的耗时与区域大小无关，固定约 450ms。**
---   E Ink 控制器的波形是一整套按帧扫描的动作序列：REAGL 要十几帧，每一帧都要把
---   整块面板从上到下扫一遍。你只更新 4 行，帧数一帧不少、扫描时间一毫秒不减，
---   变的只是「有多少像素需要改写」。所以 4 行高的横带和整屏一次推，耗时一样：
---   竖条 1448 行（v2.74，4 条约 2 秒）、横条 4 行（v2.75，362 条约 164 秒）、
---   整屏 1072x1448，单次实测都落在 450ms 这个量级上。
---
--- 结论二：**「水波扫过去」在这块屏上不可能实现。**
---   要扫就必须多次提交，N 次提交 = N x 450ms，这是乘法不是加法。
---   400 条 = 180 秒。任何拆条方案（竖条、横条、斜条、加不加 sleep）都逃不掉。
---   之前以为「行数少就快」是错的 —— 这才是 v2.70~v2.75 连栽五轮的根因。
---
--- 结论三：**能优化的只有次数，不是面积。**
---   一次开板 = 一次整屏 REAGL = 一个波形周期 ≈ 450ms。这就是物理下限，与
---   KOReader 翻页同一量级（翻页也就是这个数）。所以策略是：整屏只推一次，
---   其余来源全部去重（见 softFullRefresh 的返回值与出口层 refreshPartialImp 钩子）。
+-- ====================================================== E Ink 刷新的开销模型
+-- 一次 SEND_UPDATE 耗时与区域大小无关，固定约 450ms：波形是按帧扫描面板的整套动作，
+-- 帧数不随更新面积变化。4 行横带与整屏单次推耗时相同，因此拆条只会把耗时按次数累加。
+-- 可优化的只有提交次数：整屏只推一次，其余来源去重（见 softFullRefresh 与 refreshPartialImp）。
 
 -- 版本号：显示在菜单「使用说明」那一项上。改动行为后一定同步改这里，
 -- 上机时一眼就能确认「装的到底是不是刚改的这份」（避免文件没覆盖到、
 -- 或者覆盖了但 KOReader 没重启，还在跑内存里的旧模块）。
-local DASHBOARD_VERSION = "3.22"
+local DASHBOARD_VERSION = "3.23"
 
 -- 唤醒宽限期：刚醒来的这几秒里先不拉天气。http.TIMEOUT 是 20 秒，三个接口
 -- 外加 LuaSec/socket.http 双通道，最坏能同步卡住一两分钟；而休眠之后天气必然过期，
@@ -285,9 +235,7 @@ local TICK_GAP_REBUILD = 180
 -- 因此竖屏与横屏共用同一个缩放系数，旋转设备时字号的物理大小不变。
 local BASE_SHORT = 600
 
--- 真机字体度量与设计预估总有偏差，装不下时逐级缩小重排，避免底部被截断
--- 真机字体度量与设计预估相差较大（实测内容高度可达预估的 1.7 倍），步数必须留够，
--- 否则循环走完仍放不下、画面被裁切到屏幕边缘。0.96^20 ≈ 0.44，足够收敛。
+-- 字体实测高度可达预估的 1.7 倍，装不下时逐级缩小重排；0.96^20 ≈ 0.44，足够收敛。
 local FIT_MAX_STEPS = 20
 local FIT_STEP = 0.96
 
@@ -321,9 +269,8 @@ local function target_rotation(base, mode)
     return (base % 2 == 0) and base or (base + 3) % 4
 end
 
--- 四边留白：15 个设计单位（600px 短边机型上正好 15px，PW3 上约 27px）。
--- 分隔线以前是通屏宽、内容又是居中放置，视觉上就贴着屏幕边缘；现在整块版心
--- 按 (屏幕 - 2*边距) 排版，长横线跟着缩进，四边都有稳定白边。
+-- 四边留白：15 设计单位（600px 短边机型 15px，PW3 约 27px）。
+-- 版心按 (屏幕 - 2*边距) 排版，长横线随之缩进，四边保留稳定白边。
 local EDGE_UNITS = 15
 local EDGE_MIN_PX = 15
 
@@ -399,8 +346,7 @@ function ProgressBar:paintTo(bb, x, y)
     local w, h = self.dimen.w, self.dimen.h
     if w < 4 or h < 4 then return end
     local bw = math.max(1, self.border or 1)
-    -- 槽 0xDD、填充 0x66（实测最柔和的一对）。原来是 2px 纯黑外框 + 纯黑填充，
-    -- 在 16 档灰的屏上等于一块实心黑条，压得整块版面往下沉。
+    -- 槽 0xDD、填充 0x66：纯黑实心条在 16 档灰屏上过重，会压沉整块版面。
     bb:paintBorder(x, y, w, h, bw, self.track or RULE_SOFT, nil, false)
     local inner = w - bw * 2
     local ratio = math.max(0, math.min(1, self.ratio or 0))
@@ -476,10 +422,8 @@ local function paintArc(bb, cx, cy, r, a0, sweep, t, color)
 end
 
 --- 图标：24×24 设计栅格上的线性图形。
---- 为什么自己画、不用字体里的符号：font_audit 实测 ☾ ✦ ✧ ⛅ ➜ 这一批在设备字体里
---- 全是豆腐块；能用的 ● ○ ▲ ★ 又都是全角（advance 比同字号汉字还宽）、单色、
---- 尺寸跟着字号走，摆不进「图标 + 数值」这种版式。自己画才能让线宽和视觉重量
---- 与旁边 17du 的标签对齐。
+--- 自绘而非用字体符号：设备字体缺 ☾ ✦ ✧ 等字形，可用的 ● ○ ▲ ★ 是全角单色、
+--- 尺寸随字号变，无法与「图标 + 数值」版式对齐；自绘可控制线宽与视觉重量。
 --- shapes 每条：
 ---   {"l", x1, y1, x2, y2}        线段
 ---   {"a", cx, cy, r, a0, sweep}  圆弧（度）
@@ -571,8 +515,8 @@ end
 --- 只收「这个词没有公认图形就干脆不收」的那几个：太抽象的概念（如"时区"）
 --- 硬配图标反而增加理解成本，不如留文字。
 --- 国标 GB 3095-2012 二级浓度限值（µg/m³，CO 已换算成 µg/m³）。
---- 比例条的满量程取限值而不是实测最大值：这样"条的长短"等于"离超标还有多远"，
---- 是绝对判据，不会因为今天污染重就把所有条都画满。
+--- 比例条满量程取国标限值而非实测最大值：条长表示「离超标多远」的绝对判据，
+--- 不会因今日污染重就把所有条画满。
 local POLLUTANT_LIMIT = {
     pm2p5 = 75, pm10 = 150, o3 = 160, no2 = 80, so2 = 150, co = 4000,
 }
@@ -588,8 +532,7 @@ local ICON = {
     -- 风（风力）：三条横线 + 中间那条右端上扬。
     -- 不在小尺寸上做「末端卷钩」：34px 里钩的半径只有 3px，会糊成一个黑点。
     wind = {
-        -- 三条线摊到 3.6 / 13 / 20.4（原来 6~18 只占方框一半），
-        -- 与水滴的 2.2~20.2 体量相当，并排时不会一个满格、一个缩在中间。
+        -- 三条线摊到 3.6 / 13 / 20.4，与水滴的 2.2~20.2 体量相当，并排时视觉均衡。
         { "l", 2.2, 3.6, 13.6, 3.6 },
         -- 钩子：圆心抬高到 7.2 且只转 120°，末端停在 y≈8.8，
         -- 离中线（13）还有 2 个线宽的空白 —— 不然三条会连成"E"。
@@ -614,8 +557,7 @@ local ICON = {
     -- WiFi：三段弧 + 底点。lit = 亮几段（未开启只亮最内一段），
     -- 未连接时上层叠一条斜杠（Icon.slash）—— 状态靠图形本身说，不用汉字。
     wifi = function(self)
-        -- 半径一路顶到 12：弧的横向跨度 2×12×sin45 ≈ 17u，加线宽正好撑满方框。
-        -- 原来最外弧只有 8.8u，在 38du 的大字位上渲染出来是一小撮，认不出是 WiFi。
+        -- 最外弧半径 12：横向跨度 2×12×sin45 ≈ 17u，加线宽正好撑满方框。
         local radii = { 4.0, 8.0, 12.0 }
         local out = {}
         for i = 1, math.max(1, math.min(3, self.lit or 3)) do
@@ -678,10 +620,9 @@ local function spreadToBottom(rows, gaps, tail_pad, h, ratio)
     return out
 end
 
---- 卡片：一块白面 + 1px 浅边 + 圆角，浮在 0xEE 纸底上。
---- 整个 v2.53 版式的骨架——三区各一张卡，区与区之间露出纸底，
---- 不再用 7px 纯黑通栏线分区（线太重，且把版面切成三条横带）。
---- 高度按盒高固定，内容顶部对齐：块头永远贴着卡的上沿，下面留白由内容撑。
+--- 卡片：白面 + 1px 浅边 + 圆角，浮在 0xEE 纸底上。三区各一张卡，区间露纸底，
+--- 不用通栏黑线分区（线太重、会把版面切成三条横带）。
+--- 高度按盒高固定，内容顶部对齐，块头贴卡上沿。
 local Card = Widget:extend{}
 function Card:getSize()
     if self[1] and self.auto_h then
@@ -745,9 +686,8 @@ function Card:paintTo(bb, x, y)
     end
 end
 
---- 待办勾选框：16du 见方，未勾是空心方框，勾了是实心 + 两笔反白对勾。
---- 原来的 `[ ]` / `[x]` 是 ASCII 方括号拼的，笔画细碎、基线也不对，
---- 在一屏只有两三行的 B 区里特别扎眼。
+--- 待办勾选框：16du 见方，未勾空心方框，勾后实心 + 两笔反白对勾。
+--- 自绘而非用 ASCII `[ ]` / `[x]`：后者笔画细碎、基线不齐。
 local CheckBox = Widget:extend{}
 function CheckBox:getSize()
     return self.dimen
@@ -804,7 +744,7 @@ end
 -- 每个区只放一个组件（单选替换，不做叠加），盒子高度固定，组件在盒内自适应：
 -- 先按 k=1 建，装不下就按 K_LADDER 逐档收紧字号（宽度不动），绝不裁切。
 --
--- 高度是「设计单位」，乘 S 得真机像素。数值来自 PW3 桩件实测（见 memory 2026-11-12）：
+-- 高度是设计单位，乘 S 得真机像素；PW3 上对应：
 --   竖屏 版心 1020×1389、内容列 920 → A 414 / B 518 / C 239 px
 --   横屏 版心 1396×1018、内容列 1276 → A 295 / 下半 565（B 630 + 分隔 53 + C 593）
 local ZONE_SPEC = {
@@ -820,38 +760,26 @@ local CARD_RADIUS = 8
 -- 组装骨架时必须按这个顺序取区，与配置表的键一致
 local ZONE_KEYS = { "A", "B", "C" }
 
---- 每区的默认组件。老用户升级后没有 dashboard_components 设置，
---- 全部回落到这里 → 视觉与升级前一致。
---- v3.7 把 B 区默认从「今日行动」换成「倒数日」：今日行动是待办+倒数日的合成卡，
---- 把倒数日压成脚注、信息太弱；倒数日在面积最大的 B 区能完整显示置顶大字+列表。
---- 想要待办的话在菜单里把 B 区换成「待办」即可。
---- v2.62 把横屏 C 区从"侧栏三合一"换成"在读卡"：C 区是下半区右侧那块 726×526，
---- 高度够走「上封面下三栏」那档版式，是在读卡三种版式里信息最全的一种。
---- 代价是横屏默认不再显示农历干支 / 节气进度 / 日出日落与 AQI——这四类都是
---- "一天看一次就够"的信息，而读书进度是每次拿起设备都想知道的；要换回来在菜单里选。
---- 注意：这里只影响**没有 dashboard_components 设置的设备**，已存过配置的不动。
+--- 每区默认组件：仅用于没有 dashboard_components 设置的设备，已存过配置的不动。
+--- B 区放倒数日（面积最大，置顶大字+列表都能显示）；横屏 C 放在读卡
+--- （该区高度够走「上封面下三栏」版式）。两组都可在菜单里改。
 local ZONE_DEFAULT = {
     portrait  = { A = "clock_weather", B = "countdown", C = "stats_cells" },
     landscape = { A = "clock_weather", B = "countdown", C = "reading_now" },
 }
 
---- 组件注册表。zones 按方向分别声明白名单（同一个组件在竖屏能进的区
---- 和在横屏能进的区并不一样，例如侧栏只在横屏 C）。
---- v3.17：竖屏 A/B 等高同宽，备选集合有意保持一致——A/B 能放的组件完全相同；
---- v3.21：横屏 B/C 也合成同一个合集（11 个），两卡等宽，任一组件都能放进任一卡；
---- 竖屏 C 与横屏 A 仍按各自宽度单独限定。
+--- 组件注册表。zones 按方向分别声明白名单：竖屏 A/B 等高同宽、备选集合一致，
+--- 横屏 B/C 等宽、共用 11 个组件合集；竖屏 C 与横屏 A 按各自宽度单独限定。
 --- build 存方法名而不是函数，避免在表构造时就要拿到 Dashboard 的方法。
 local COMPONENTS = {
     clock_weather = {
         label = "时钟与天气", zones = { portrait = { "A", "B" }, landscape = { "A" } },
-        -- has_clock：这个组件会产生「自己会走的钟」。tick 靠 self.clock_widget
-        -- 逐分钟改字，桩件也靠这个标记判断「版式里到底该不该有钟」。
+        -- has_clock：组件内含自走时钟，tick 靠 self.clock_widget 逐分钟改字。
         has_clock = true,
         build = "compClockWeather",
     },
     lunar_term = {
-        -- v3.21 起横屏 B/C 等宽（各约 685px，卡边框内约 681px），
-        -- 农历那行在两种宽度下都能完整显示，不再限定只能进 C。
+        -- 农历行在横屏 B/C 的等宽区内都能完整显示。
         label = "农历与节气", zones = { portrait = { "A", "B" }, landscape = { "B", "C" } },
         build = "compLunar",
     },
@@ -867,10 +795,8 @@ local COMPONENTS = {
         label = "侧栏三合一", zones = { portrait = {}, landscape = { "B", "C" } },
         build = "compSidePanel",
     },
-    -- ---- v2.45 新增 8 个 ----
-    -- 白名单不是随手写的，每条都按「这个区装得下吗」定：
-    --   竖屏 A/B 等高同宽（258du）/ C 148du；横屏 A 181du / lower 296du
-    -- 例：一周预报要 7 列就得宽，横屏只有 A 区够宽；竖屏排成 7 行，A/B 都行。
+    -- zones 白名单按各区可用高宽定：竖屏 A/B 258du、C 148du；横屏 A 181du、下半区 296du。
+    -- 例：一周预报横屏需 7 列，只有 A 区够宽；竖屏排 7 行，A/B 均可。
     clock_big = {
         label = "大字时钟", zones = { portrait = { "A", "B" }, landscape = { "A" } },
         has_clock = true,
@@ -893,9 +819,7 @@ local COMPONENTS = {
         build = "compReading",
     },
     sun_moon = {
-        -- valign_center：这块没有块头（三个数字列 + 两行注释就是全部内容），
-        -- 卡高大于内容时，顶部对齐会在卡底留下半张卡的白 ——
-        -- 有块头的卡靠"标题贴顶"站住，没有块头的卡只能靠居中。
+        -- 无块头，卡高大于内容时居中，避免顶部对齐在卡底留白。
         label = "日月", zones = { portrait = { "A", "B", "C" }, landscape = { "B", "C" } },
         valign_center = true,
         build = "compSunMoon",
@@ -908,13 +832,11 @@ local COMPONENTS = {
         label = "电量网络", zones = { portrait = { "C" }, landscape = { "B", "C" } },
         build = "compBatteryNet",
     },
-    -- ---- v2.47 新增 2 个 ----
     -- 这两个组件都有「点一下展开列表」，expandable 标记供 buildZone 记录盒子坐标。
     -- 横屏 A 区只有 294 高、1276 宽，是最扁的一条：倒数日的大数字位塞进去会挤掉
     -- 列表，所以这两个只放 B/C（543 高），竖屏三区都够。
     countdown = {
-        -- v2.53：竖屏 C 区不再收倒数日。三区改成卡片之后 C 区要扣掉卡片内边距，
-        -- 卡内只剩 214px，而倒数日「块头 + 大字位 + 名称 + 日期」最小也要 250px。
+        -- 竖屏 C 区卡内仅 214px，倒数日最小需 250px，故不收入。
         label = "倒数日", zones = { portrait = { "A", "B" }, landscape = { "B", "C" } },
         expandable = "countdown",
         build = "compCountdown",
@@ -936,14 +858,12 @@ local AQI_STEPS = 13
 -- 月历的横向铺排参数：
 --   列距 = 格宽 × CAL_GAP_RATIO（看起来是列与列之间透气，而不是把格子拉扁）
 --   格宽上限 = 行高 × CAL_ASPECT_MAX（再宽日号就在格子里浮起来了）
--- v2.57：1.62 → 1.95。竖屏 B 区的内容列是 966px，而 1.62 把格宽压在 90px，
--- 7 列只铺到 798px——左右各空 86px，最后一周又只有 6 个数字（周日那列还都是
--- 个位数），墨迹重心整块偏左，看着就是"月历贴在左边"。放到 1.95 之后格宽由
--- 可用宽度反算（约 108px），7 列正好铺满内容列，左右两条边与上下的卡片对齐。
+-- 宽高比上限 1.95：竖屏内容列 966px 下格宽由可用宽度反算约 108px，
+-- 7 列正好铺满，左右边与卡片对齐；比值过小会让月历墨迹偏左。
 local CAL_GAP_RATIO = 0.32
 local CAL_ASPECT_MAX = 1.95
 
---- 文本行高。与 TextWidget 的 1.363 同一条公式，桩件与真机一致。
+--- 文本行高：与 TextWidget 同公式（系数 1.363）。
 local function textLineH(px, S, k)
     return math.floor(px * S * k * 1.363)
 end
@@ -973,15 +893,9 @@ function Dashboard:contentBox(W, H)
     return S, edge, W - edge * 2, H - edge * 2
 end
 
---- 横屏下半区宽度：左 B（7 个日历格宽）/ 右 C（吃掉剩余）。
---- v2.53 起两张卡之间不画竖线，只留一段纸底空隙，所以不再扣 vline_w。
---- 横屏下半区宽度：左 B / 右 C 等宽（v3.21 起）。
---- 入参是**整版心宽**（与 A 卡同宽），不是扣过内边距的可用宽：
---- v2.53 传的是 avail，结果下半区总宽比 A 卡窄两个 card_pad，
---- C 卡右沿比 A 卡缩进 50px，看着像 C 区右侧留白更多（其实是不齐）。
---- v3.21：B/C 的备选组件合成同一个合集（11 个），任何组件都能放进任一张卡，
---- 宽度再按旧日历格算法分（B 630 / C 593）就没有意义了。取旧值的平均数，
---- 余下的 1px 给右卡，bw + gap + cw 仍严格等于 total，右沿继续与 A 卡对齐。
+--- 横屏下半区宽度：左 B / 右 C 取等宽（B/C 共用 11 组件合集，无需按日历格分配）。
+--- 入参是整版心宽（与 A 卡同宽），不是扣过内边距的可用宽，这样右沿才与 A 卡对齐；
+--- 两卡间距 gap，余下 1px 给右卡，保证 bw + gap + cw 严格等于 total。
 function Dashboard:lowerWidths(total, S)
     local gap = math.floor(ZONE_SPEC.landscape.gap * S)
     local right_min = math.floor(330 * S)
@@ -1062,22 +976,9 @@ function Dashboard:onCloseWidget()
 end
 
 -- ------------------------------------------------------------------ 菜单
---- 把看板配置挂到「设置 → 屏幕 → 屏保」之下（v2.42）。
----
---- 为什么能挂进去：KOReader 的插件菜单项只按 sorting_hint 归位，而
---- frontend/ui/menusorter.lua 的 sort() 对「带 sorting_hint 的项」是这样处理的：
----   local m = self:findById(menu_table["KOMenu:menu_buttons"], sorting_hint)
----   m = m.sub_item_table or m
----   table.insert(m, v)
---- 而 findById 是**递归**遍历 sub_item_table 的，所以 hint 指到哪个子菜单，项就追加进
---- 那个子菜单。readermenu.lua 里注册屏保那一项的写法是
----   self.menu_items.screensaver = { text = T("Sleep screen"),
----       sub_item_table = dofile("frontend/ui/elements/screensaver_menu.lua") }
---- id 正好是 "screensaver"，所以 hint 给 "screensaver" 就落到屏保菜单里，不用改核心文件。
----
---- 一个坑：hint 目标不存在时，menusorter 是**直接把项丢掉**（只有没 hint 的项才会
---- 被塞进第一个标签页当孤儿，带 hint 找不到就 logger.warn 然后什么也不做）。
---- 所以先确认设备支持屏保；不支持就退回「工具」标签页，不能让入口凭空消失。
+--- 看板配置挂在「设置 → 屏幕 → 屏保」下：sorting_hint="screensaver" 命中屏保子菜单的 id。
+--- menusorter 对找不到目标的 hint 会直接丢弃该项，所以先探测设备是否支持屏保，
+--- 不支持就退回「工具」标签页，保证入口始终可见。
 function Dashboard:addToMainMenu(menu_items)
     local hint = "tools"
     local ok, supports = pcall(function() return Device:supportsScreensaver() end)
@@ -1095,17 +996,9 @@ end
 
 function Dashboard:genMenuItemTable()
     -- 顶层只放 6 条（Settings 入口 7 条，含「打开看板」）。
-    --
-    -- 这里有一条硬约束：TouchMenu 每页容量 = min(按行高算出来的条数,
-    -- max_per_page_default)。真机实读（PW3 1072x1448）：竖屏算出 13，被默认值
-    -- 挡住 → 10 条；横屏算出 9 → 9 条。所以**顶层超过 9 条就要翻页，横屏先翻**。
-    -- 原来这一层是 15 条，两个方向都翻（截到过「第 1 页，共 2 页」）。
-    --
-    -- 分组的依据是用户心里的对象，不是代码里的模块：
-    --   外观（版式 + 区域组件）· 地点与天气 · 内容（倒数日 / 待办）·
-    --   显示与省电 · 语言 · 使用说明
-    -- 深度是刻意守住的：「切横竖屏」仍在「外观」的第一屏；「换某区组件」仍是
-    -- 四跳（外观 → 竖屏布局 → C 区 → 组件），与原来「布局组件」那条一样深。
+    -- TouchMenu 每页容量 = min(按行高算出的条数, max_per_page_default)；
+    -- PW3 上竖屏 10 条、横屏 9 条，顶层超过 9 条就要翻页，故按用户对象分成六组。
+    -- 深度控制在四跳以内：外观 → 竖屏布局 → C 区 → 组件。
     local items = {
         {
             text = T("打开看板"),
@@ -1242,8 +1135,7 @@ function Dashboard:genAppearanceMenu()
     -- 分隔线画在「版式三项」之后（TouchMenu 的 separator 是画在**本项下面**的，
     -- 所以要挂在第三项上，挂到第四项就会落到「竖屏布局」和「横屏布局」中间）。
     sub[#sub].separator = true
-    -- v2.78：界面配色。两套墨阶，切换后立刻整屏重绘一次。
-    -- 放在版式三项之后、布局之前 ——「这块板子长什么样」先于「每块放什么」。
+    -- 界面配色：两套墨阶，切换后立刻整屏重绘。放在版式之后、布局之前。
     sub[#sub + 1] = {
         text = T("界面配色"),
         help_text = TL(
@@ -1267,7 +1159,7 @@ function Dashboard:genAppearanceMenu()
         },
         separator = true,
     }
-    -- 下面四条就是原来的「布局组件」那一层，只是换了个挂点：
+    -- 布局组件：外观 → 竖屏布局 / 横屏布局 → 各区 → 组件
     -- 层级深度不变（外观 → 竖屏布局 → 区 → 组件），省掉的只是顶层的一条。
     for _, it in ipairs(self:genLayoutMenu()) do sub[#sub + 1] = it end
     return sub
@@ -1317,8 +1209,7 @@ function Dashboard:genPlaceMenu()
     return items
 end
 
---- 国内三组与海外六组分开：原来 9 个分组 + 自动检测 = 10 条，竖屏刚够一页，
---- 横屏（9 条上限）就要翻页。现在两组各 3 / 6 条，任何方向都是一屏。
+--- 城市按国内三组、海外六组分开，任何方向都在一屏内（横屏上限 9 条）。
 local DOMESTIC_CITY_GROUPS = {
     ["直辖市"] = true,
     ["省会"] = true,
@@ -1483,9 +1374,8 @@ function Dashboard:addCustomCity()
                     text = T("已有同名城市，换一个名字"), timeout = 4 })
                 return
             end
-            -- 地理编码是同步 HTTPS 请求，会堵住 KOReader 单线程主循环。直接查的话
-            -- 屏幕停在输入完那一帧，几秒后才蹦结果，像卡死。先弹提示入队，让出
-            -- 一帧画出来，再在下一个 tick 发请求；查完关提示走原来的分支。
+            -- 地理编码是同步 HTTPS 请求，会堵住主循环。先弹提示让出一帧画出，
+            -- 下一 tick 再发请求，避免界面停在输入帧、看起来像卡死。
             local waiting = InfoMessage:new{ text = T("正在查询城市清单，请稍后…") }
             UIManager:show(waiting)
             UIManager:scheduleIn(0.1, function()
@@ -1543,10 +1433,8 @@ function Dashboard:showGeocodeCandidates(name, results)
         text = T("都不是，手动输入坐标"),
         callback = pick(function() self:promptManualCity(name) end),
     }
-    -- v3.14：tab_item_table[1] 这个「标签页」表本身必须带 icon + callback。
-    -- KOReader 的 TouchMenu:init 会把每个 tab 的 icon 交给顶部标签栏，
-    -- switchToTab() 直接索引 icon_widgets[1].callback()；纯数组没有这两个字段，
-    -- 真机上报 touchmenu.lua:451 attempt to index a nil value，直接崩回书架。
+    -- tab_item_table[1] 必须带 icon + callback：TouchMenu 把它交给顶部标签栏，
+    -- switchToTab() 直接索引 icon_widgets[1].callback()，纯数组会崩。
     -- 写法与 openMenu() 的 tab 构造一致，菜单实体仍放在 tab 的数组部分。
     local tab = {
         icon = "appbar.settings",
@@ -1596,10 +1484,8 @@ function Dashboard:promptManualCity(hint_name)
     }
 end
 
---- 时区菜单：按洲分组（北美与南美合成「美洲」，避免两组都只有三四项）。
---- 43 项按 `tz_groups` 分组，用「本机时区」一项呈现。
---- v3.2 起时区只剩这一个入口，「选择时区」已并入本项，所以原来那个
---- 「打勾/写入各自传参」的骨架没有第二个调用者了，直接展开。
+--- 时区菜单：按洲分组（北美与南美合成「美洲」），用「本机时区」一项呈现。
+--- 时区只有一个入口，故打勾与写入参数直接展开，无需通用骨架。
 function Dashboard:genDeviceTzMenu()
     local items = {}
     for _, g in ipairs(CityData.tz_groups) do
@@ -1751,9 +1637,8 @@ end
 
 -- ------------------------------------------------------------------ 省电菜单
 --- 「省电设置」：时钟刷新粒度 / 天气更新间隔 / 清残影周期 / 低电保护。
---- 四项都写进 G_reader_settings，tick 每拍现读，改完立即生效。
---- 为什么把「时钟刷新」放第一位：常开时它是最大的单项支出——
---- 原来每分钟整屏刷新，一天 1440 次；提到 5 分钟后只剩 288 次。
+--- 四项写入 G_reader_settings，tick 每拍现读，改完立即生效。
+--- 时钟刷新居首：常开时是最大单项支出，5 分钟粒度把每天刷新从 1440 次降到 288 次。
 function Dashboard:genPowerMenu()
     local function read(key, default)
         local v = tonumber(G_reader_settings:readSetting(key))
@@ -1959,25 +1844,16 @@ end
 
 -- ------------------------------------------------------------------ 配置读写
 
---- 这台设备实际所在的时区（IANA）。**v3.2 起它是看板唯一的时区来源**：
---- 「选择时区」已并入这一项，看板上所有时间都按它显示。
----
---- 为什么要单列一项而不是直接用系统时区：Kindle 的 `/etc/localtime` 常是断链，
---- `%z` 恒为 `+0000`，但 RTC 存的是本地钟面时间（详见 dashboard_cities.deviceHasTz）。
---- 那种设备上 `os.time() + 时区偏移` 会重复加偏移，只能用「目标偏移 − 设备偏移」换算，
---- 所以必须先知道设备本身在哪个时区。
----
---- 取值顺序：用户显式设置 → v3.1 及更早的 `dashboard_tz`（一次性迁移）→
---- 系统时区（真能读到时）→ 北京时间。
---- 默认北京时间而不是「问用户」：绝大多数用户在国内，零配置就该是对的；
---- 海外用户点一次「自动检测我的位置」会把这一项一起改掉。
+--- 这台设备实际所在的时区（IANA），是看板唯一的时区来源，所有时间都按它显示。
+--- Kindle 的 /etc/localtime 常是断链、%z 恒为 +0000，但 RTC 存的是本地钟面时间
+--- （见 dashboard_cities.deviceHasTz）；这类设备只能用「目标偏移 − 设备偏移」换算，
+--- 故必须先知道设备自身时区。
+--- 取值顺序：用户设置 → 旧键 dashboard_tz（一次性迁移）→ 系统时区 → 北京时间。
+--- 默认北京时间让国内用户零配置可用，海外用户可用「自动检测」改掉。
 function Dashboard:getDeviceTzIana()
     local iana = G_reader_settings:readSetting("dashboard_device_tz")
     if iana and CityData.tzByIana(iana) then return iana end
-    -- v3.1 及更早有两个键：`dashboard_tz` 管时钟、`dashboard_device_tz` 只在
-    -- 无系统时区的设备上写。合并入口后只剩前者没有着落的那批用户（典型是国内
-    -- 设备上手动选过时区的人），所以把旧值接过来，否则升级后时钟会跳回默认。
-    -- 读过一次就写进新键，之后下面的分支不会再走到这里。
+    -- 迁移旧键 dashboard_tz：读到就写入新键，后续不再走此分支。
     local legacy = G_reader_settings:readSetting("dashboard_tz")
     if legacy and CityData.tzByIana(legacy) then
         G_reader_settings:saveSetting("dashboard_device_tz", legacy)
@@ -1998,8 +1874,7 @@ end
 function Dashboard:setDeviceTz(iana)
     if not CityData.tzByIana(iana) then return end
     G_reader_settings:saveSetting("dashboard_device_tz", iana)
-    -- 顺手清掉旧键：留着会让「用户设过时区」与「设备时区」两个来源并存，
-    -- 降级回 v3.1 时反而可能是旧值生效，容易看成一团乱。
+    -- 清除旧键，避免用户设置与设备时区两个来源并存。
     if G_reader_settings:readSetting("dashboard_tz") ~= nil then
         G_reader_settings:delSetting("dashboard_tz")
     end
@@ -2019,8 +1894,7 @@ function Dashboard:getCity()
     return self:findCity(self:getCityName()) or CityData.cities[1]
 end
 
---- 看板显示用的时区。v3.2 起与时区设置合一——城市只决定天气取哪里的数据，
---- 不再参与时钟计算，所以这里恒等于本机时区。
+--- 看板显示用的时区：城市只决定天气数据源，不参与时钟计算，恒等于本机时区。
 function Dashboard:getTzIana()
     return self:getDeviceTzIana()
 end
@@ -2170,23 +2044,10 @@ function Dashboard:resetZoneLayout()
     self:onConfigChanged()
 end
 
---- 当前时区下的时间分解（不依赖设备时区设置）
----
---- 两种设备要分别算，判据是系统到底有没有配时区：
----
----  · **系统时区有效**（普通 Linux / 配好的设备）：`os.time()` 是真实 UTC，
----    加上本机时区偏移就得到当地钟面时间。
----
----  · **系统时区缺失**（Kindle 常见，`/etc/localtime` 是断链）：`%z` 恒为 +0000，
----    而 RTC 里存的是**本地钟面时间**。此时再加偏移等于把本地时间当 UTC 又加一遍，
----    会整块快出一个时区的量（真机上实测快 8 小时）——所以什么都不加。
----
---- v3.2 起看板只有一个时区（本机时区），显示时间不再跟着「选择城市」变，
---- 所以这里不需要再在两个偏移之间做相对换算：要么加自己的偏移，要么原样返回。
----
---- v3.3：**判据只写这一处**。之前 `localNow()` 里判对了两条路，但页脚和
---- 「更新于」各自又写了一遍「无条件 +offset」，于是同一块屏上大钟是 09:32、
---- 页脚是 17:32（真机实测）。凡是把 epoch 秒渲染成钟面的地方都必须过这里。
+--- 把 epoch 秒换算成钟面时间时要加的偏移（分钟）。
+--- 系统时区有效时 os.time() 是 UTC，加本机偏移即得当地钟面；
+--- 系统时区缺失时（Kindle 常见，/etc/localtime 断链）RTC 存的已是本地钟面，
+--- 再加偏移会重复计算，故返回 0。所有渲染钟面的地方都必须走这里，避免不一致。
 function Dashboard:displayOffset(tz)
     if not CityData.deviceHasTz() then return 0 end
     local t = tz or self:getTz()
@@ -2205,19 +2066,11 @@ end
 
 -- ------------------------------------------------------------------ 打开 / 关闭
 
---- 首绘之后的「整屏落地检查」。
----
---- **v2.77：原来这里会补刷顶部一条，现已按用户要求取消。**
---- 那条补刷是为了擦掉 Kindle framework 迟到的原生状态栏（时间 / 电量 / WiFi 直接
---- 画在 fb0 上，常落在看板首绘之后）。但它本身也是一个完整波形周期 ≈450ms
---- （E Ink 单次提交的固定开销，与区域高度无关），一开板就变成
---- 「整屏 450ms + 顶部 450ms」，总时长翻倍。现在接受「偶尔顶部压一行残影」，
---- 下一次整屏刷新（开板 / 转屏 / 整点）就会带掉。
----
---- 只保留两个「必须整屏」的兜底 —— 前提是「整屏已经刷过一次」，一旦那一刷没落到
---- 屏幕上，画面就会停在「上面看板、下面还是阅读页」的半新半旧，而且不会自愈：
----   · 本次会话的第一次开板（opts.full）—— 首绘那一刷在冷启动路径上不可靠；
----   · 转屏静音窗口里发现整屏一次都没刷出去（_mute_full 且 _open_painted 为假）。
+--- 首绘之后的整屏落地检查。
+--- 不补刷顶部一条：那要多花一个 450ms 波形周期；偶发的顶部残影由下一次整屏刷新带掉。
+--- 只保留两个必须整屏的兜底——若整屏那一刷没落地，画面会停在半新半旧且不自愈：
+---   · 本次会话首次开板（opts.full）：冷启动首绘不可靠；
+---   · 转屏静音窗口里整屏一次都没刷出去（_mute_full 且 _open_painted 为假）。
 function Dashboard:brushTopStrip(delay, opts)
     if not UIManager or not Screen then return end
     local full = opts and opts.full
@@ -2229,11 +2082,9 @@ function Dashboard:brushTopStrip(delay, opts)
         local stack = UIManager._window_stack
         local top = stack and stack[#stack] and stack[#stack].widget
         if top and top ~= self.root and top.text then return end
-        -- v2.77：顶部标题栏那条补刷已取消（用户要求，省掉一整个 450ms 周期）。
-        -- 这里只剩一种情况必须动手：「整屏那一刷根本没落到屏幕上」——
-        --    · 本次会话首次开板（opts.full，冷启动首绘不可靠）；
-        --    · 转屏静音窗口里发现整屏一次都没刷出去（_mute_full 且 _open_painted 为假）。
-        -- 其余情况一律什么都不刷：像素已经在屏上了，再推就是白等 450ms。
+        -- 仅在整屏那一刷没落地时补刷：本次会话首次开板（冷启动首绘不可靠），
+        -- 或转屏静音窗口里整屏一次都没刷出去（_mute_full 且 _open_painted 为假）。
+        -- 其余情况像素已在屏上，再推只会白等一个波形周期。
         local need_full = full or (self._mute_full and not self._open_painted)
         if not need_full or self._open_painted then
             return
@@ -2256,19 +2107,16 @@ function Dashboard:open()
     self._open_ts = os.time()
     -- 记下打开前的屏幕方向，关闭时原样恢复，别把整个 KOReader 留在横屏
     self.base_rotation = screen_rotation()
-    -- 恢复电源键 + 允许休眠：老版本这里设 preventScreenSaver=1 并 preventStandby，
-    -- 结果是按电源键完全没反应。休眠画面由 installScreenSaverHook 接管成看板，
-    -- 所以这里不再需要抑制系统屏保。
+    -- 放开电源键与自动休眠：休眠画面由 installScreenSaverHook 接管，无需抑制系统屏保。
     self:releaseKindleScreenSaverLock()
-    -- 菜单/挂起重排的状态一并清干净，避免上一轮留下的标记把新会话卡住
+    -- 清掉上一轮会话残留的菜单/挂起标记，避免卡住新会话
     self.menu = nil
     self.menu_open = false
     self.relayout_pending = false
     self.pending_orientation = nil
     self._last_tick_ts = os.time()
-    -- v2.70：清残影改成「距上次够久就做一次」，开板这一刻重置基准，
-    -- 免得刚打开就因为上次会话留下的旧时间戳立刻清一次。
-    -- 轻度计数不清零：那是个长周期的残影保险，跨会话累计才有意义。
+    -- 开板时重置清残影基准，避免用上次的旧时间戳立刻触发一次清屏；
+    -- 轻度计数跨会话累计，不清零。
     self._last_clear_ts = os.time()
     self._resume_ts = nil
     -- 沿用上次选定的方向：选了横屏，重启 KOReader 打开看板时仍然是横屏；
@@ -2279,14 +2127,12 @@ function Dashboard:open()
     end
     -- 菜单里的「（当前）」标记要用它；没有存过配置就按屏幕实际方向
     self.orientation_mode = mode or self:getOrientation()
-    -- 先转屏、后建 root：转屏期间画面上不能有我们的全屏窗口。
-    -- 实测顺序反了就会失败——先 show(root) 再转屏，Screen 重建完 blitbuffer
-    -- 立刻被按旧方向重画一次，rotation 复位成竖屏，最后开出来还是竖版。
-    -- 只有「屏幕上还是文件管理器」的时候转屏才真的生效（devbridge 手动切过一次验证）。
+    -- 先转屏、后建 root：Screen 重建后 blitbuffer 会按旧方向重画，
+    -- 若先 show(root) 再转屏，rotation 会被复位，最终仍是竖版。
     local want_rotate = mode
     if want_rotate then
-        -- 打开时转屏同样会惊动底下的界面（在书架里是 FileManager，在看书时是 ReaderView），
-        -- 它们重排完各自整屏刷一次；紧跟着看板再刷一次就又是两下黑闪。
+        -- 转屏会惊动底层界面（FileManager / ReaderView），它们各自整屏刷一次，
+        -- 故先开启静音窗口，避免叠加黑闪。
         self:beginRotateMute()
         local rotated = self:rotateScreen(want_rotate)
         if rotated then
@@ -2297,21 +2143,16 @@ function Dashboard:open()
             -- 转不了就按要的方向排（画面方向不变，至少排版是另一套）
             self.force_landscape = (want_rotate ~= "portrait")
         end
-        -- v2.64：原来是固定等 1.2 秒再建版式，理由是「转屏后宽高要等一拍才互换」。
-        -- 实测是同步互换的，那 1.2 秒纯粹是让用户多盯着歪掉的文件管理器看一秒。
-        -- 现在尺寸对得上就立刻建，只有异步机型才轮询等。
+        -- 尺寸同步互换，对得上就立刻建版式，只有异步机型才轮询等。
         self:relayoutAfterRotate(rotated)
     else
         self.force_landscape = nil
-        -- v2.72：开板这一刷走整屏柔化推（不反白）。原来是无参 refreshLayout()
-        -- → 整屏 full → GC16+FULL 整屏反白，这就是「点开看板时黑闪一下」。
+        -- 开板走整屏柔化推，避免 GC16+FULL 带来的整屏反白。
         self:refreshLayout("wipe")
     end
     self:fetchWeather()
     self:scheduleTick()
-    -- 首绘之后的落地检查（v2.77 起不再补擦顶部一条，理由见 brushTopStrip 的说明）
-    --
-    -- v2.69：**本次会话的第一次开板**曾经无条件再整屏确认一次。现在判据是
+    -- 首绘之后的落地检查：判据是
     -- _open_painted —— 开板那一次 softFullRefresh 真的推成功了就不再补，
     -- 所以正常路径下开板只有一次 450ms 的整屏刷新，冷启动首绘没落地时才补。
     local first_paint = not self._painted_once
@@ -2320,14 +2161,9 @@ function Dashboard:open()
     self:maybeShowSetupHint()
 end
 
---- 首次打开且没有可用凭据时，提示一次「当前在用降级数据源」。
----
---- 为什么需要：凭据缺失时 QWeather.fetch 会返回 nil 并由 Open-Meteo 兜底，界面一切
---- 正常、只是页脚多一行小字。刚部署的人（尤其是从 git clone 后没放
---- dashboard_config.local.lua 的）不会意识到自己在用估算的空气质量，也不会想到去配 key。
----
---- 只在「确实缺 host 或 key」且「从没提示过」时弹一次，配置好之后永久不再打扰。
---- 标记写在 KOReader 全局设置里，卸载插件时随之失效，不需要额外清理。
+--- 首次打开且缺少凭据时提示一次「当前在用降级数据源」。
+--- 凭据缺失会由 Open-Meteo 兜底，界面正常、仅页脚多行小字，容易让人误以为已配好。
+--- 只在确实缺 host/key 且从未提示过时弹一次；标记存 KOReader 全局设置，随卸载失效。
 function Dashboard:maybeShowSetupHint()
     local cfg = self:getConfig()
     local qw = cfg.qweather or {}
@@ -2389,8 +2225,7 @@ function Dashboard:close()
         UIManager:close(root)
     end
     self:restoreKindleScreenSaverLock()
-    -- 把屏幕转回打开看板前的方向，否则退出看板后整个 KOReader 都是横的。
-    -- v2.68：这里必须走和 rotateScreen 一样的入口，理由见 restoreRotation 的注释。
+    -- 把屏幕转回打开前的方向：走与 rotateScreen 相同的入口（见 restoreRotation）。
     if self.rotation_changed and self.base_rotation ~= nil then
         local how = self:restoreRotation()
         -- "event"：ReaderView:rotate() 内部已经 setDirty(nil, "full")，这里不用再刷。
@@ -2410,14 +2245,9 @@ function Dashboard:close()
     end
 end
 
---- Kindle 屏保总开关：进入看板时放开它。
---- 老版本这里设 preventScreenSaver=1，想的是「别让屏保盖掉看板」，
---- 但 powerd 这个属性的副作用远比预想大：设成 1 之后**电源键会被完全忽略**，
---- 而且不产生可捕获的事件（MobileRead 上做 Kindle 屏保工具的开发者实测原话：
---- "If we set preventScreenSaver to 1, the power button seems to be ignored totally"）。
---- 表现就是按电源键毫无反应、设备也不会自动休眠。
---- 现在改为显式写 0：电源键恢复、设备可以正常休眠（这正是我们要的：
---- 休眠那一刻的画面由下面的屏保钩子接管成看板，比一直亮着省电得多）。
+--- 进入看板时把 Kindle 屏保总开关置 0。
+--- preventScreenSaver=1 会让电源键被完全忽略、设备无法休眠；写 0 恢复电源键，
+--- 休眠画面由屏保钩子接管成看板，比常亮省电。
 function Dashboard:releaseKindleScreenSaverLock()
     if not Device:isKindle() then return end
     -- 记下进入前的值，退出看板时还原（多数机器是 0）
@@ -2508,9 +2338,8 @@ function Dashboard:renderSaverFrame()
     -- （用户刚开完板就按电源键）绝不能把它吞掉——休眠期间主循环不跑，
     -- 吞掉了就没有第二次机会，屏幕上会停在「上面看板、下面阅读页」。
     self._own_full = true
-    -- v2.72：休眠这一帧走本机 partial 波形（PW3=REAGL，不反白）。
-    -- 从阅读页整体换到看板，内容差异大，只写不清会留一点上一层字的淡影；
-    -- 嫌脏就把 dashboard_saver_full_flash 设成 true，退回一次干净的 GC16 全刷（会闪）。
+    -- 休眠帧走 partial 波形（不反白）：只写不清会留一点上层字的淡影；
+    -- 要干净可按 dashboard_saver_full_flash 切回 GC16 全刷（会闪）。
     local soft = self:softRepaintEnabled()
         and not G_reader_settings:isTrue("dashboard_saver_full_flash")
     if soft and Screen and Screen.bb then
@@ -2551,9 +2380,7 @@ function Dashboard:onLeaveScreenSaver()
     --  · 电量、日期、农历、跨日（睡过去一整晚）也都是旧的。
     -- 直接重建一次版面最省事，也把电池/日期一次校正。
     self._resume_ts = os.time()
-    -- v2.72：唤醒这一刷是一次整屏柔化推（本机 partial 波形，不反白）。
-    -- 按电源键之后是全屏内容整体换一遍，原来整屏 full 就是那一下最明显的黑闪；
-    -- 现在只把像素写上去、不做清屏相位，屏幕不会先反白。
+    -- 唤醒走整屏柔化推：只写像素、不做清屏相位，避免整屏 full 的反白黑闪。
     self:refreshLayout("wipe")
     -- 唤醒是状态栏残留最常见的时机：framework 醒来第一件事就是重画时间与电量，
     -- 那时看板还没重排，重排完那条就压在顶上了——补一刀只擦顶部。
@@ -2606,12 +2433,8 @@ function Dashboard:installScreenSaverHook()
             -- 唤醒处理挂了：老实退回老做法，让 framework 补一次整屏 full
             return true
         end
-        -- v2.70：这里原来无条件 return true，等于唤醒必有一记整屏 full ——
-        -- 而 onLeaveScreenSaver 自己刚用柔化整屏刷过一遍，紧接着 framework 又整屏反白，
-        -- 那一刷白做。现在只有「我们自己没刷」时才让它补：
-        --   · 看板没打开（用户在看书/书架）→ 屏幕还停在屏保帧，必须让 framework 刷回来
-        --   · 菜单占着屏导致重排被挂起 → 同上
-        -- 其余情形我们已经把整屏刷完了，返回 false 免得再闪一下。
+        -- 仅当「自己没刷」时才让 framework 补整屏 full，避免重复反白：
+        -- 看板未打开（停在屏保帧）或菜单占屏导致重排挂起时返回 true，其余返回 false。
         return not repainted
     end
 
@@ -2630,8 +2453,7 @@ function Dashboard:powerConfig()
     end
     return {
         tick_step = num(POWER_KEYS.tick_step, TICK_STEP, 0, 60),
-        -- 天气间隔的优先级：菜单设置 > 配置文件 update_interval > 本文件常量，
-        -- 这样已经在自己配置里调过间隔的人不会被这次改动悄悄改掉
+        -- 天气间隔优先级：菜单设置 > 配置文件 update_interval > 本文件常量。
         weather = num(POWER_KEYS.weather,
             tonumber(self:getConfig().update_interval) or UPDATE_INTERVAL, 300, 6 * 3600),
         full_refresh = num(POWER_KEYS.full_refresh, FULL_REFRESH_PERIOD, 0, 720),
@@ -2719,14 +2541,13 @@ function Dashboard:tick()
         return
     end
 
-    -- 分钟级：只改时钟文字，并且**只刷时钟那一块**。
-    -- 原来刷的是整棵树（整屏 1072×1448），每跳一次要驱动 150 万像素；
-    -- 缩到钟面区域后，同一次刷新的波形时间大约只要五分之一。
+    -- 分钟级：只改时钟文字、只刷时钟那块。整屏刷新要驱动上百万像素，
+    -- 缩到钟面区域后波形时间约为五分之一。
     local clock = string.format("%02d:%02d", now.hour, now.min)
     if self.clock_widget and clock ~= self.clock_text then
         self.clock_text = clock
         self.clock_widget:setText(clock)
-        -- v2.72：时钟这块用本机 partial 波形直推，不再走 setDirty(...,"ui")（GC16_FAST 会闪）
+        -- 时钟走 partial 波形直推；setDirty(...,"ui") 的 GC16_FAST 会闪。
         if not self:softRefreshRegion(self.clock_widget) then
             UIManager:setDirty(self.clock_widget, "ui")
         end
@@ -2735,18 +2556,12 @@ function Dashboard:tick()
     -- 跨日：日期/农历/节气/月历全部要重算
     local day_key = string.format("%04d%02d%02d", now.year, now.month, now.day)
     if day_key ~= self.day_key then
-        -- v2.72：跨日整版换（日期/农历/节气/月历全变），走整屏柔化刷而不是整屏反白
+        -- 跨日整版换（日期/农历/节气/月历全变），走整屏柔化刷。
         self:refreshLayout("wipe")
     elseif not low and pc.full_refresh > 0 then
-        -- 清电泳残影，纯消耗：低电时先让位，接上电就恢复。
-        --
-        -- v2.70 修两个毛病：
-        --  · 原来判的是 `now.min % pc.full_refresh == 0`，而 now.min 只有 0~59。
-        --    周期设成 60 分钟以上时，这个条件一小时里只有「那一分钟」成立，
-        --    时钟粒度 5 分钟还可能整整跳过它 —— 表现就是「明明设了周期却从不全刷」。
-        --    改成「距上次清残影够久就做一次」，与 tick 粒度彻底解耦。
-        --  · 说明：这一刷本来就是「整屏反白清残影」，闪是它的工作，不是 bug。
-        --    周期默认 3 小时，一天顶多五次；其余所有刷新都不闪。
+        -- 清电泳残影，纯消耗：低电时让位，接电恢复。
+        -- 判据用「距上次够久」而非分钟取模，避免周期大于 59 分钟时被 tick 粒度跳过。
+        -- 这一刷本身是整屏反白清残影（默认 3 小时一次），闪是它的工作。
         local last_clear = self._last_clear_ts
         if not last_clear or wall - last_clear >= pc.full_refresh * 60 then
             self._last_clear_ts = wall
@@ -2754,22 +2569,19 @@ function Dashboard:tick()
         end
     end
 
-    -- 定时拉取天气：有数据时按设置间隔，还没有数据时 5 分钟重试。
-    -- 刚唤醒的宽限期内先不拉：请求是同步的（http.TIMEOUT=20），会正好卡在
-    -- 用户按电源键的那一刻，看起来就是「按了没反应」。低电也不拉。
+    -- 定时拉天气：有数据按设置间隔，无数据 5 分钟重试。
+    -- 唤醒宽限期与低电时不拉：同步请求（http.TIMEOUT=20）会卡住用户按电源键的瞬间。
     local fresh = self._resume_ts and (wall - self._resume_ts < RESUME_FETCH_GRACE)
     if not fresh and not low then
-        -- 基准取「最近一次成功」与「最近一次尝试」的较新者。
-        -- 只用 weather.ts 的话，没有数据时它是 nil，基准恒为 0，
-        -- 于是每一拍都判定「过期」——原先是每分钟一轮请求，注释写的 5 分钟反而没生效。
+        -- 基准取「最近一次成功」与「最近一次尝试」的较新者；
+        -- 无数据时 weather.ts 为 nil，不能只用它做基准。
         local last = math.max(self.weather and self.weather.ts or 0,
             self.last_fetch_ts or 0)
         local interval = pc.weather
         if not self.weather then
             interval = 5 * 60
         end
-        -- 连续失败必须退避：接口挂掉时固定 5 分钟重试，每轮三个接口、每个 20 秒
-        -- 超时，占空比能到两成，是这套代码里最费电的一种状态。
+        -- 连续失败按 2^n 退避：接口挂掉时固定间隔重试会让每个接口 20 秒超时占满占空比。
         local fails = self.fetch_fails or 0
         if fails > 0 then
             interval = math.min(interval * 2 ^ math.min(fails, 4), FETCH_BACKOFF_MAX)
@@ -2963,8 +2775,7 @@ local function read_doc_info(ds, out)
     if pct then out.percent = math.max(0, math.min(1, pct)) end
     local dp = tonumber(setting("doc_pages"))
     if dp and not out.pages then out.pages = dp end
-    -- v2.61：统计库（statistics.sqlite3）靠 md5 认书，换过文件名也对得上，
-    -- 所以侧车里必须把它带出来；没有 md5 才退到按书名匹配。
+    -- 统计库靠 md5 认书（换过文件名也对得上），侧车须带出此字段；无 md5 才按书名匹配。
     local md5 = setting("partial_md5_checksum")
     if type(md5) == "string" and md5 ~= "" then out.md5 = md5 end
     -- summary.modified 是「最后一次翻页」的日期（"2026-11-12"），
@@ -3052,12 +2863,9 @@ local function fmtSpan(sec)
     return TL(string.format("%d 天 %d 小时", dd, rh), string.format("%dd %dh", dd, rh))
 end
 
---- 每页耗时：60 秒以内给秒，以上给分，再往上给小时。
---- 为什么不在秒里一路写下去（v2.63 改的）：
----   撞边界时难看得像 bug —— 三体2 正好 61 分钟读 61 页，显示成「1 页 60 秒」；
----   读得慢的书更夸张，3 分钟一页会写成「1 页 180 秒」。
---- 秒级精度是有意丢掉的：一页 90 秒和 100 秒对读者没区别，栏宽却一样紧
---- （三栏各 216px，18 号字一行只放得下 6 个汉字）。
+--- 每页耗时：60 秒内给秒，以上给分，再往上给小时。
+--- 不用全程秒级：一是撞整分边界时显示成「1 页 60 秒」像 bug；
+--- 二是秒级精度对读者无意义（90 秒和 100 秒一样），而三栏各 216px 宽度紧张。
 local function fmtPerPage(sec)
     sec = math.max(0, tonumber(sec) or 0)
     if sec < 60 then
@@ -3071,15 +2879,12 @@ local function fmtPerPage(sec)
         string.format("%dh / page", math.floor(m / 60 + 0.5)))
 end
 
---- 阅读统计：时长 / 已读屏数 / 最后一次打开 / 近 7 天节奏，都存在
---- statistics.sqlite3 里，侧车文件只有「读到第几页」，没有「读了多久」。
----
---- 三条硬约束（每一条都是踩过才写的）：
----  1) 全 pcall。库不存在（用户关掉了统计插件）、被独占、字段缺失，
----     任何一种失败都只返回 nil，卡片退回纯元数据版，绝不带走整块看板。
----  2) 用完即关。屏保态刷新时统计插件可能正在写同一个库，长连接会互相卡住。
----  3) 缓存 120 秒。看板每分钟重建一次版面，而 total_read_time 只在真正翻页时才变，
----     每分钟开一次库纯属浪费（实测单次 24ms，但没必要）。
+--- 阅读统计（时长 / 已读屏数 / 最后打开 / 近 7 天节奏）来自 statistics.sqlite3；
+--- 侧车文件只有「读到第几页」，没有「读了多久」。
+--- 三条约束：
+---  1) 全 pcall：库不存在、被独占、字段缺失时返回 nil，卡片退回纯元数据版。
+---  2) 用完即关：屏保刷新时统计插件可能正在写同一个库。
+---  3) 缓存 120 秒：total_read_time 只在翻页时变，无需每分钟开库。
 local STATS_TTL = 120
 
 function Dashboard:readingStats(info)
@@ -3233,13 +3038,12 @@ function Dashboard:readingFacts(info, stats)
     return f
 end
 
---- v3.22 电量网络组件新增两项读数，都遵循「取不到就不显示，绝不猜」：
----  1) 预计剩余/充满时长：Kindle 各机型 sysfs 节点名不一致，逐个候选路径
----     pcall 试读，取第一个有效值。单位是分钟，负数/超大值一律丢弃。
----  2) 本机 IP：走 LuaSocket 的 UDP「设默认对端再取本地地址」技巧，不发包、
----     不依赖 busybox 命令、不需要 ffi；回环/链路本地地址一律丢弃。
---- 两层都加 TTL 缓存：sysfs 读文件与 socket 建连都不贵，但设置面板等非渲染
---- 路径会绕过 ctxNet 直接调 netInfo，缓存能挡住这类高频重复调用。
+--- 电量网络组件的两项读数，均遵循「取不到就不显示」：
+---  1) 剩余/充满时长：逐个试读各机型 sysfs 候选路径，取第一个有效值（单位分钟，
+---     负数与超大值丢弃）。
+---  2) 本机 IP：用 LuaSocket UDP「设默认对端再取本地地址」获取，不发包、不依赖
+---     外部命令或 ffi；回环/链路本地地址丢弃。
+--- 两层 TTL 缓存用于挡住设置面板等绕过 ctxNet 的高频直接调用。
 local BATTERY_TIME_TTL = 600
 local LOCAL_IP_TTL = 30
 local BATT_TIME_FILES_DRAIN = {
@@ -3276,6 +3080,57 @@ function Dashboard:batteryTimeMinutes(charging)
         if ok and v then minutes = v; break end
     end
     self._batt_time_cache = { ts = now, charging = charging, minutes = minutes }
+    return minutes
+end
+
+--- sysfs 取不到时长时的兜底：用 KOReader batterystat 的同款算法估算。
+--- max77696-battery 等节点不导出 time_to_empty_*，直接读其持久化统计
+--- battery_stats.lua，按「当前电量 ÷ (累计耗电% ÷ 累计秒)」求剩余分钟，
+--- 不自建采样状态机。估算值依赖日常使用积累，由 netInfo 标注后在脚注加「约」。
+local BATT_EST_TTL = 30
+function Dashboard:estimateBatteryMinutes(cap, charging)
+    local now = os.time()
+    local c = self._batt_est_cache
+    if c and c.ts and c.charging == charging and now - c.ts >= 0
+        and now - c.ts < BATT_EST_TTL then
+        return c.minutes
+    end
+    local minutes
+    local ok, res = pcall(function()
+        local stats = LuaSettings:open(DataStorage:getSettingsDir() .. "/battery_stats.lua")
+        local bucket = stats:readSetting(charging and "charging" or "discharging")
+        if type(bucket) ~= "table" then return nil end
+        local pct = tonumber(bucket.percentage) or 0
+        local fts = tonumber(bucket.time) or 0
+        if pct <= 0 or fts <= 0 then return nil end
+        -- batterystat 的 time 是固定点秒（精度 1e6），用 ui/time.to_s() 换回秒；
+        -- 模块缺失时按 1e6 手除。
+        local secs
+        local has_time, ktime = pcall(require, "ui/time")
+        if has_time and ktime and ktime.to_s then
+            secs = ktime.to_s(fts)
+        else
+            secs = fts / 1000000
+        end
+        if not secs or secs <= 0 then return nil end
+        local rate = pct / secs -- %/秒，与 Usage:percentageRate() 一致
+        if rate <= 0 then return nil end
+        local curr = tonumber(cap)
+        if not curr then
+            local okc, powerd = pcall(function() return Device:getPowerDevice() end)
+            if okc and powerd and powerd.getCapacityHW then
+                local okcap, v = pcall(function() return powerd:getCapacityHW() end)
+                curr = okcap and tonumber(v) or nil
+            end
+        end
+        if not curr then return nil end
+        local remain_secs = charging and (math.max(0, 100 - curr) / rate) or (curr / rate)
+        -- 超过一年视为坏数据（累计统计被污染时会出现）
+        if remain_secs <= 0 or remain_secs > 365 * 24 * 3600 then return nil end
+        return math.floor(remain_secs / 60 + 0.5)
+    end)
+    if ok and res then minutes = res end
+    self._batt_est_cache = { ts = now, charging = charging, minutes = minutes }
     return minutes
 end
 
@@ -3322,17 +3177,25 @@ function Dashboard:netInfo()
     if on ~= nil then info.wifi_on = on and true or false end
     local conn = call("isConnected")
     if conn ~= nil then info.connected = conn and true or false end
-    -- v3.22：时长与连网无关，照常读；IP 只在已连接时取，避免断网时 UDP 建连开销
-    info.time_min = self:batteryTimeMinutes(charging)
+    -- 时长与连网无关，照常读；sysfs 取不到时回退 batterystat 统计估算并标注来源。
+    -- IP 只在已连接时取，避免断网时的 UDP 建连开销。
+    local mins = self:batteryTimeMinutes(charging)
+    info.time_estimated = false
+    if not mins or mins <= 0 then
+        local est = self:estimateBatteryMinutes(cap, charging)
+        if est and est > 0 then
+            mins = est
+            info.time_estimated = true
+        end
+    end
+    info.time_min = mins
     if info.connected then info.ip = self:localIpAddress() end
     return info
 end
 
---- 同一次重排里共用一份「电量 + 网络」读数。
---- v2.68：顶栏和 C 区各自调一次 netInfo，而 netInfo 内部又要调一次 batteryInfo——
---- 一次重排里 getCapacity（读 sysfs / 问 gasgauge）要跑好几遍，NetworkMgr 也要问两遍。
---- 电量和连网状态不会在几十毫秒内变，按 ctx 缓存，一次重排只读一次。
---- ctx 为空时（菜单、设置写回这类非渲染调用）照旧现读。
+--- 同一次重排里共用一份「电量 + 网络」读数：顶栏与 C 区都会调 netInfo，
+--- 而它内部还会读电量、问 NetworkMgr；这些值几十毫秒内不会变，按 ctx 缓存只读一次。
+--- ctx 为空时（菜单、设置写回等非渲染调用）照旧现读。
 function Dashboard:ctxNet(ctx)
     if not ctx then return self:netInfo() end
     if ctx.net == nil then ctx.net = self:netInfo() end
@@ -3378,34 +3241,22 @@ end
 
 -- ------------------------------------------------------------------ 界面构建
 -- ---------------------------------------------------------------- 柔化刷新实现
--- 波形用「本机自己声明的 partial 波形」（softWaveform()，PW3 上是 REAGL），
--- 和 KOReader 翻页完全同一条路径 —— 用户实测翻页不闪，这是唯一可信的参照。
--- 不用 GL16：PW3 的 EPDC 波形表里没有它，传进去会退回带清屏的波形，照样黑闪。
--- 也不走 UIManager 的模式表：那里能选的全是 GC16 一族（带清屏相位）。
--- 代价是残影：REAGL 只写不清，攒久了发灰，靠定时的整屏全刷（clearGhosting）收掉。
+-- 取本机声明的 partial 波形（softWaveform()，PW3 上是 REAGL），与 KOReader 翻页同路。
+-- 不用 GL16（PW3 波形表无此值，会退回带清屏的波形），也不走 UIManager 的 GC16 模式表。
+-- REAGL 只写不清，残影由定时的整屏全刷（clearGhosting）清除。
 
---- 本机是否具备「不反白的整屏刷新」能力。
----
---- v3.0 起恒为 true：这块屏上不反白的波形只有 REAGL，而 REAGL 正是 KOReader
---- 翻页在用的那条路，没有理由退回「每次整屏先反白」。函数保留是为了让调用点
---- 维持能力分支的写法（`if not softRepaintEnabled() then 退回整屏 full`），
---- 真换到不支持的机型时只改这一处即可。
+--- 是否具备「不反白的整屏刷新」能力。当前恒为 true；保留函数是为了让调用点
+--- 维持能力分支的写法，换到不支持的机型时只需改这一处。
 function Dashboard:softRepaintEnabled()
-    -- v2.78 取消了开关，v3.0 定稿保留能力探测的形态。
-    -- 实测这块屏上不反白的波形只有 REAGL，而 REAGL 正是 KOReader 翻页在用的那条路，
-    -- 没有任何理由退回「每次整屏先反白」。函数保留是因为调用点都写成能力分支
-    -- （`if not softRepaintEnabled() then 退回整屏 full`），逐个删容易漏掉降级路径。
     return true
 end
 
 --- 把某一层控件画进 framebuffer，并把 UIManager 排着的那批刷新作废。
 ---
---- 两件事必须一起做，少一件就白改：
----  · 只刷不画：bb 里还是旧内容（framework 的状态栏也是直接写进 bb 的），
----    推上去等于把旧像素重推一遍，屏幕上纹丝不动；
----  · 不作废队列：`UIManager:show()` / `close()` 会往 _refresh_stack 里排刷新，
----    _repaint 是下一轮主循环才跑的 —— 自己刚推完一整屏，它紧接着又整屏推一次。
----    真机观感就是「换过去之后又闪了一下」，v2.70.3 正是栽在这里。
+--- 绘制与作废刷新队列必须一起做：
+---  · 只刷不画：bb 里还是旧内容，推上去等于重推旧像素；
+---  · 不作废队列：show()/close() 排入的刷新会在下一轮 _repaint 再整屏推一次，
+---    与刚推的那一屏重复，表现为多闪一下。
 function Dashboard:_paintToBB(widget)
     local wgt = widget or self.root
     if not (Screen and Screen.bb and wgt and wgt.paintTo) then return false end
@@ -3424,25 +3275,16 @@ function Dashboard:_paintToBB(widget)
     return ok
 end
 
---- 记一下「我刚把整屏推到屏上」的时刻。
----
---- 两条链路要用它：
----  · 出口钩子在 2 秒内吞掉重复的整屏 refreshPartialImp —— `_repaint` 队列空时
----    会自己补一条裸 "partial"（uimanager.lua:1291），而那一段是
----    `refresh_methods[refresh.mode](Screen, ...)` 直接查表调用（:1300-1312），
----    根本不经过 `_refresh`，入口钩子看不见它。真机证据就是 v2.73 日志里
----    15:42:57 那条孤零零的 `IOCTL refreshPartialImp 1072x1448` ——
----    「条带扫完之后屏幕整体又黑闪一次」正是它。
----  · 同一时刻 bb 与屏幕内容一致，再推一遍只会多闪一次，没有任何收益。
+--- 记录「刚把整屏推到屏上」的时刻。
+--- 出口钩子据此在 2 秒内吞掉重复的整屏 refreshPartialImp：_repaint 队列空时会
+--- 自己补一条裸 partial，它直接查 refresh_methods 表调用，不经过 _refresh，入口钩子看不见。
+--- 此时 bb 与屏幕内容一致，再推一遍只会多闪一次。
 function Dashboard:markSelfFlush()
     self._self_flush_ts = os.time()
 end
 
---- 用「这台机器自己的不闪波形」（PW3 = REAGL）推一块区域。
----
---- wait=true 时等它真正显示完再返回。REAGL 其实已经由驱动自动串行
---- （mxc_update:341 会对 REAGL 等上一个 marker），这里留着是给退化成
---- 其它波形时兜底。
+--- 用本机不闪波形（PW3 = REAGL）推一块区域。
+--- wait=true 时等显示完成；REAGL 已由驱动串行，此等待仅为退化到其它波形时兜底。
 function Dashboard:_flushRegion(x, y, w, h, wait)
     if not (Screen and type(Screen.mech_refresh) == "function") then return false end
     local ok = pcall(function() Screen:mech_refresh(false, softWaveform(), x, y, w, h) end)
@@ -3467,17 +3309,9 @@ function Dashboard:softRefreshRegion(widget)
     return self:_flushRegion(d.x, d.y, d.w, d.h, true)
 end
 
--- v2.76：条带（pushWipe）已彻底删除。
--- 实测 362 条 x 453ms = 164 秒，证明「拆条 = N x 一次整屏」，拆得越细越慢。
--- 若真要「扫过去」，唯一的办法是让驱动支持局部窗口化的波形序列，PW3 的 EPDC 不支持。
-
 --- 整屏重绘：一次 REAGL 推完，不反白，耗时约一个波形周期（450ms）。
----
---- mode 只为兼容调用方的语义（"wipe"=整屏换内容 / "soft"=数值刷新）而保留，
---- 两者现在完全一样 —— 拆条已实测证伪，见文件头「E Ink 刷新的硬事实」。
---- 450ms 是这块屏的物理下限（不开清屏相位、只推一次），与翻页同一量级。
----
---- 返回 true 表示「像素已由我自己推到屏上」，调用方据此判断还要不要补一记整屏。
+--- mode 仅为兼容调用方语义（"wipe"=整屏换内容 / "soft"=数值刷新），两者行为相同。
+--- 返回 true 表示像素已由自己推到屏上，调用方据此判断是否还需补刷。
 function Dashboard:softFullRefresh(mode)
     if not (Screen and UIManager) then return false end
     if not self:softRepaintEnabled() then
@@ -3505,11 +3339,8 @@ end
 --- 常驻柔化钩子：看板显示期间，把所有「整屏反白」类刷新改写成 REAGL 整屏。
 ---
 --- 为什么要在 _refresh 这一层拦，而不是逐个改调用方：
---- 整屏 full 的来源太多 —— 天气回调重排、KOReader 自己的 promotion
---- （partial 攒够 6 次升 flashui）、底层界面重排、framework 状态栏刷新……
---- v2.71 在调用方逐个改，日志里仍然看到 `hook PASS mode=flashui` 跟一条
---- 整屏 `refreshFullImp`，就是漏网的那条。这里改成入口统一改写，一次拦干净。
----
+--- 整屏 full 来源很多（天气回调重排、KOReader 的 partial 升级 flashui、
+--- 底层重排、状态栏刷新），逐个调用点改容易漏，故在入口统一改写 mode。
 --- 改写成 "[partial]"（不是 "partial"）：
 ---  · "partial" 会被 _refresh:1163 的「6 次升一次 full」计数命中，每 6 次自己闪一下；
 ---  · 也会被 avoid_flashing_ui 降级成 ui（GC16_FAST，照样闪）。
@@ -3579,20 +3410,11 @@ function Dashboard:realFullDue()
     return true
 end
 
---- 柔化刷新的**出口兜底**：装在底层刷新实现上，执行时再判一次。
----
---- 为什么光有 _refresh 层的钩子不够（v2.72 首版真机日志）：
----   [15:31:35] onLeaveScreenSaver shown=nil saver_mode=false
----   [15:31:36] IOCTL refreshFullImp 1072x1448+0+0 | ... uimanager.lua:1310 '_repaint'
---- 唤醒那一路的顺序是「framework 先把 setDirty(nil,"full") 入队 → 我们的
---- onLeaveScreenSaver 才跑、才打开柔化窗口 → 主循环 _repaint 才出队执行」。
---- 入队那一刻窗口还没开，_refresh 层的钩子放行了，两条整屏反白照样落到屏上。
----
---- 出口这一层是**执行时**判断，不管当初谁入的队、入的什么模式。而且
---- refreshFull / refreshFlashUI / refreshFlashPartial 最后都是
---- `self:refreshFullImp(...)` 或同名兄弟（ffi/framebuffer_mxcfb.lua:779-801，
---- 三个 Imp 里 is_flashing 都是 true）。把它们改成走 refreshPartialImp，
---- 就等于 mech_refresh(false, waveform_partial) —— PW3 上就是 KOReader 翻页那一刷。
+--- 柔化刷新的出口兜底：装在底层刷新实现上，执行时再判一次。
+--- 唤醒时 framework 先把 setDirty(nil,"full") 入队，我们的 onLeaveScreenSaver 才打开
+--- 柔化窗口，入队时 _refresh 钩子尚不知道，放行了两记整屏反白。
+--- 出口层按执行时状态判断，把refreshFull/FlashUI/FlashPartial的 Imp 改走
+--- refreshPartialImp（即 REAGL 波形），小区域刷新保持原样。
 function Dashboard:installSoftImpHook()
     if self._soft_imp_hooked then return end
     if not (Screen and type(Screen.refreshPartialImp) == "function") then return end
@@ -3627,21 +3449,9 @@ function Dashboard:installSoftImpHook()
         end
     end
 
-    -- v2.74：重复的整屏 partial 直接吞掉。
-    --
-    -- `_repaint` 的收尾是 `refresh_methods[refresh.mode](Screen, ...)`
-    -- （uimanager.lua:1300-1312）—— 直接从 _refresh_stack 里取 mode、查模块加载时
-    -- 抓好的函数引用，**不经过 _refresh**。所以：
-    --   · 入口钩子（installSoftRefreshHook）看不到它，日志里连一行 soft-hook 都没有；
-    --   · 上面那几个 Imp 钩子只包了 Full/FlashUI/FlashPartial/UI，也拦不到。
-    -- 真机就是 v2.73 那段：
-    --   [15:42:56] wipe 1072x1448 -> 6 列 REAGL          ← 条带扫过去
-    --   [15:42:57] IOCTL refreshPartialImp 1072x1448     ← 屏幕整体又黑闪一次
-    --   [15:43:01] wipe 1072x1448 -> 6 列 REAGL          ← 又扫一次（共三次）
-    -- 中间那一记是在「我们刚整屏推完、bb 与屏幕完全一致」的情况下重推同一幅像素，
-    -- 纯属白闪。判据只有一条：**3 秒内我自己推过整屏**，且这次区域覆盖大半屏。
-    -- 窗口取 3 秒是因为条带本身要 1.6 秒才刷完，_repaint 那条补刷可能紧跟其后。
-    -- 小区域（时钟、状态栏、菜单）一概不动 —— 那些是真需要更新的。
+    -- 吞掉重复的整屏 partial：_repaint 收尾直接调 refresh_methods[mode]，不经过 _refresh，
+    -- 入口钩子和上面的 Full/Flash 钩子都拦不到。若 3 秒内自己已推过整屏、
+    -- 且这次覆盖大半屏，说明是重推同一幅像素，直接丢弃；小区域刷新一律放行。
     local orig_partial_imp = Screen.refreshPartialImp
     if type(orig_partial_imp) == "function" then
         pcall(function()
@@ -3674,13 +3484,11 @@ function Dashboard:clearGhosting()
     UIManager:setDirty(nil, "full")
 end
 
---- 重建版面并重绘。
---- mode 决定刷新方式：
----   "full" → 跨日、转屏、首次打开：内容整体变了，值得彻底刷一次
----   "ui"   → 只是数值变了（天气拉到新数据），不闪、走局部刷新，残影交给定时清
----   "wipe" → 唤醒 / 转屏 / 开板：整屏柔化刷，不反白（v2.72 起不再拆条）
----   "soft" → 数值变化、重排之后：同上，只是语义上更「轻」
---- 这个区分能把「每拉一次天气就闪一次屏」消掉，一天少闪几十次。
+--- 重建版面并重绘。mode 决定刷新方式：
+---   "full" → 跨日 / 转屏 / 首次打开：内容整体变了，彻底刷一次
+---   "ui"   → 数值变化（如天气更新）：走局部刷新，不闪
+---   "wipe" / "soft" → 唤醒 / 转屏 / 开板 / 重排：整屏柔化刷，不反白
+--- 把数值变化与整屏换内容分开，避免每拉一次天气就闪一次屏。
 function Dashboard:refreshLayout(mode)
     if not self.shown then
         return
@@ -3696,23 +3504,13 @@ function Dashboard:refreshLayout(mode)
     if old then
         UIManager:close(old)
     end
-    -- 传 nil 而不是 self.root：让**整块屏幕**进脏区。
-    -- 看板是盖在 KOReader 界面上的全屏窗口，只脏自己的话，底层那一层探出边界
-    -- 的旧像素洗不掉——真机上表现为顶栏左边压着上一屏文件管理器的时刻、
-    -- 三格之间的缝里留着上一版的残笔。整屏重画时底层先画、看板后画，
-    -- 边界之外也一并盖住。
-    -- _own_full：转屏静音窗口里也放行这一次，那是看板唯一该刷的那一刷。
+    -- 传 nil 而不是 self.root 让整屏进脏区：看板是全屏窗口，只脏自己会洗不掉
+    -- 底层探出边界的旧像素。整屏重画时底层先画、看板后画，边界之外也一并盖住。
+    -- _own_full：转屏静音窗口里放行这一次，这是看板唯一该刷的一刷。
     self._own_full = true
     if self:softRepaintEnabled() then
-        -- v2.72：wipe / soft / nil 现在完全一样 —— 一次整屏柔化刷，不再拆条。
-        -- 以前无参默认走 setDirty(nil, "full")，等于每重建一次版面就闪一次 ——
-        -- 「打开看板后整体又闪一下」就是这么来的。
-        --
-        -- v2.74：返回值收进 _open_painted（「这一刷的像素是否已由我自己推到屏上」），
-        -- 给 brushTopStrip 判「还要不要补一记整屏」。**不能再用 _own_painted**：
-        -- 那个是转屏静音窗口的一次性记账，endRotateMute（main.lua:3398）用完就清成
-        -- nil，0.9 秒后的落地检查读到 nil 就误判成「开板整屏没落地」，于是又推一遍
-        -- —— v2.73 真机日志里 15:43:01 那第二次 wipe 就是这么来的。
+        -- _open_painted 记录「这一刷是否已推到屏上」，供 brushTopStrip 判断是否补刷。
+        -- 不能复用 _own_painted（转屏静音的一次性记账，endRotateMute 用完即清）。
         self._open_painted = self:softFullRefresh(mode == "wipe" and "wipe" or "soft")
     else
         UIManager:setDirty(nil, mode or "full")
@@ -3721,39 +3519,22 @@ function Dashboard:refreshLayout(mode)
     self._own_full = nil
 end
 
---- 转屏期间把**底层界面**的整屏刷新吞掉，只让看板自己刷一次。
----
---- 为什么需要：`ui:onSetRotationMode()` 不只是转 framebuffer，它还会让底下的那个界面
---- （ReaderView / FileManager）重排自己，重排完各自 `setDirty(nil, "full")` 整屏刷一次。
---- 可看板是盖在最上面的全屏窗口，底层重排的结果用户根本看不见——那次整屏刷新换来的
---- 只有屏幕黑闪一下。真机实测看得很清楚：
----   ReaderView:onSetRotationMode -> rotate() -> setDirty(nil,"full")   ← 黑闪一
----   看板 refreshLayout()          -> setDirty(nil,"full")              ← 黑闪二
---- 两次相隔不到一秒，这就是「转一次方向闪两下」。
----
---- **v2.65：partial 也必须一起吞。** 转屏后 ReaderView 重排完并不只发 full，
---- 还会连着发好几条 `setDirty(nil, "partial")`（readerview.recalculate /
---- readerrolling.handleRenderingDelayed，region 为 nil 或整屏）。这类「整屏 partial」
---- 在 Kindle 的 mxcfb 上是**局部刷新波形**：驱动只会把屏幕的一部分刷干净，
---- 剩下的靠残影叠着——真机上就是「黑闪没了，但只显示了一部分界面」。
---- 看板自己那次 full 之后紧跟着来这么一条 partial，等于把刚刷好的整屏又搅花。
---- 底层这些局部刷本来就看不见（看板盖着），一并吞掉，只留看板那一次整屏 full。
----
---- 做法：临时接管 UIManager._refresh，丢弃「覆盖整屏的 full / partial」，
---- 小区域 partial 与 ui 一律放行（时钟、进度条那种局部更新照常）；
---- 看板自己那一次用 _own_full 标记放行。窗口从转屏开始到看板画完，
---- 另挂 3 秒兜底——静音状态绝不能留到下一次（留着的话整机以后所有整屏刷新都会被吞掉）。
+--- 转屏期间把底层界面的整屏刷新吞掉，只让看板自己刷一次。
+--- ui:onSetRotationMode 会让底层 ReaderView / FileManager 重排并各发一次整屏 full，
+--- 但看板盖在最上层，那些刷新只换来黑闪；ReaderView 还会连发几条整屏 partial，
+--- 在 Kindle mxcfb 上属于局部波形，会把刚画好的整屏搅花。
+--- 做法：临时接管 UIManager._refresh，丢弃覆盖整屏的 full/partial，放行小区域
+--- partial/ui 与看板自己那次（_own_full）。窗口到看板画完为止，另挂 3 秒兜底；
+--- 静音状态绝不能留到下一次，否则整机之后的整屏刷新都会被吞掉。
 function Dashboard:beginRotateMute()
     if self._mute_full then return end
     local orig = UIManager._refresh
     if not orig then return end       -- 桩件里没有这个内部入口，直接跳过
     self._mute_full = true
     self._orig_refresh = orig
-    -- 这一轮到底有没有真的整屏刷过。endRotateMute 靠它决定要不要补一次：
-    -- 万一某个路径下看板那一次 full 没走到（被别的东西抢先、或者布局轮询超时），
-    -- 屏幕上就会停在半新半旧，而静音已经把底层补救的刷新都吞了 —— 必须自己补。
-    -- v2.74：两个标记一起清。_own_painted 记「经 _refresh 落地的整屏」，
-    -- _open_painted 记「看板自己直推 ioctl 的那一刷有没有落地」，后者才是真凭据。
+    -- 两个标记供 endRotateMute 判断是否补刷：静音已吞掉底层的补救刷新，
+    -- 若看板那一刷没走到（被抢先或布局轮询超时），屏幕会停在半新半旧，必须自己补。
+    -- _own_painted 记经 _refresh 落地的整屏；_open_painted 记自己直推 ioctl 的那一刷。
     self._own_painted = false
     self._open_painted = false
     UIManager._refresh = function(mgr, mode, region, dither)
@@ -3766,9 +3547,8 @@ function Dashboard:beginRotateMute()
             logger.dbg("dashboard: 转屏期间丢弃底层整屏刷新", mode)
             return
         end
-        -- 这里不能限定 mode == "full"：v2.71 起看板自己那一刷根本不走 _refresh
-        -- （自己画 bb + 柔化直推），按老条件 _own_painted 永远是 false，
-        -- endRotateMute 就判定「这一轮一次整屏都没刷过」，1.5 秒后补一记整屏 full。
+        -- 不限定 mode == "full"：看板自己那一刷不走 _refresh（画 bb + 柔化直推），
+        -- 若限定 full，两个 painted 标记会永远为 false，导致白补一记整屏。
         if self._mute_full and self._own_full and covers then
             self._own_painted = true
             self._open_painted = true
@@ -3786,9 +3566,8 @@ end
 --- 而且 close() 是在 self.shown = false **之前**调它的，只看 shown 会误判。
 function Dashboard:endRotateMute(opts)
     if not self._mute_full then return end
-    -- v2.74：判据用 _open_painted（refreshLayout 那一刷的返回值）。
-    -- _own_painted 只反映「经 _refresh 落地的整屏」，看板自己是直推 ioctl 的，
-    -- 用它判会次次都误以为没刷过，白补一记。
+    -- 判据用 _open_painted（refreshLayout 那一刷的返回值）：看板自己直推 ioctl，
+    -- 用 _own_painted 判会误以为没刷过而白补一记。
     local need_paint = self.shown and not self._open_painted
         and not (opts and opts.no_paint)
     if self._orig_refresh then UIManager._refresh = self._orig_refresh end
@@ -3804,30 +3583,20 @@ function Dashboard:endRotateMute(opts)
     -- 补的这一次是全窗口栈重画，转屏后画面必然完整。
     if need_paint then
         logger.warn("dashboard: 转屏期间没有整屏刷新过，补一次")
-        -- v2.72：补的这一次也走柔化整屏，别用整屏 full 把刚省下的黑闪又还回去
+        -- 补刷走柔化整屏，避免整屏 full 的黑闪。
         self:refreshLayout("wipe")
     end
     self._own_painted = nil
 end
 
---- 转屏之后重排一次版面，**只画一遍**。
----
---- v2.64 之前这里是「先 refreshLayout() 画一次，再 scheduleIn(1.2) 补排一次」，
---- 两次都是整屏 full 刷新 —— 真机上就是转一次方向黑闪两下，间隔约 1 秒。
---- 那 1.2 秒是当初以为「转屏后 Screen 的宽高要等一拍才互换」才加的，
---- 实测（对照 ffi/framebuffer.lua:454）不是这样：
---- fb:setRotationMode 里 bb:rotateAbsolute 是同步的，getWidth/getHeight
---- 在 setRotationMode 返回时就已经互换了，第二次补排画的跟第一次一模一样。
----
---- 现在改成：尺寸已经跟旋转模式对得上就立刻画一次；万一个别机型是异步的，
---- 用 60ms 轮询等尺寸跟上，最多 1.2 秒兜底（只有这一种情况才会多等，不会多刷）。
---- rotated 为 false（本机转不了屏、退化成只换版式）时尺寸本来就不变，直接画。
+--- 转屏后重排一次版面，只画一遍。
+--- setRotationMode 里 bb:rotateAbsolute 是同步的，尺寸在返回时已互换，无需延时补排
+--- （延时补排会多一次整屏 full、多一次黑闪）。个别异步机型用 60ms 轮询等尺寸，
+--- 最多 1.2 秒兜底；rotated 为 false（只换版式）时尺寸不变，直接画。
 function Dashboard:relayoutAfterRotate(rotated)
     if not self.shown then return end
     if not rotated then
-        -- v2.72：转屏（含「不真的转、只换版式」）走整屏柔化刷。原来这里是
-        -- refreshLayout() 无参 → 默认 "full" → GC16 + FULL，整屏反白，
-        -- 这就是「转一次方向黑闪一下」的那一下。
+        -- 转屏（含「不真的转、只换版式」）走整屏柔化刷，避免 GC16+FULL 反白。
         self:refreshLayout("wipe")
         UIManager:scheduleIn(1.5, function() self:endRotateMute() end)
         return
@@ -3840,12 +3609,11 @@ function Dashboard:relayoutAfterRotate(rotated)
         if not self.shown then return end
         tries = tries + 1
         if self:screenIsLandscape() == expect_landscape or tries > 20 then
-            -- v2.72：同上，转屏这一刷走整屏柔化刷，不再整屏反白
+            -- 转屏这一刷走整屏柔化刷。
             self:refreshLayout("wipe")
             -- 再等 1.5 秒才解除静音：底层界面迟到的整屏刷新（readerrolling 的
             -- handleRenderingDelayed、readerview 的第二次 recalculate）会在转屏后
-            -- 半秒到一秒才到，窗口开小了照样补一次黑闪。真机上 SWITCH-2 就是这么漏的。
-            -- v2.65 起这些迟到的 partial 也要吞，所以窗口从 1.2 放宽到 1.5 秒。
+            -- 半秒到一秒才到，故窗口取 1.5 秒，确保迟到的 partial 也被吞掉。
             UIManager:scheduleIn(1.5, function() self:endRotateMute() end)
         else
             UIManager:scheduleIn(0.06, attempt)
@@ -3862,13 +3630,10 @@ end
 --- 旋转屏幕到指定方向，返回 true 表示旋转真的生效。
 --- 转完 Screen:getWidth()/getHeight() 会互换，版式随尺寸自动切换，不用另加强制标志。
 ---
---- v2.57：改成走 KOReader 自己的旋转入口。只调 Screen:setRotationMode 是**不够**的——
---- 那一步只改内部的 rotation 计数，Kindle 上真正换方向要重建 blitbuffer，
---- 这一步由 FileManager / ReaderView 的 onSetRotationMode 负责（它们会接着调 rotate()
---- 重排整棵树）。真机实测：单独调 setRotationMode，getSize 立刻变 1448×1072，
---- 但下一次 refresh 就按旧方向画回去，看板 refreshLayout 时已经复位，
---- 于是永远排成竖屏。委托给 ui:onSetRotationMode 之后画面才真的转过来。
---- 顺序不能反：先自己 set 再调它，它判定「方向没变」就跳过重排（踩过）。
+--- 走 KOReader 的旋转入口 ui:onSetRotationMode，而非直接调 Screen:setRotationMode。
+--- 后者只改内部 rotation 计数，真正的方向切换（重建 blitbuffer + 重排控件树）
+--- 由 FileManager / ReaderView 的 onSetRotationMode 完成；绕过它会排成竖屏。
+--- 顺序不能反：先自己 set 再调它，它判定「方向没变」会跳过重排。
 function Dashboard:rotateScreen(mode)
     if mode ~= "portrait" and mode ~= "landscape" and mode ~= "landscape_ccw" then
         return false
@@ -3899,13 +3664,9 @@ end
 ---   "noop"   —— 方向本来就是对的，什么都没做（看板「横屏」在部分机器上只是换版式）
 ---   "direct" —— 只直接改了 Screen，重排没被通知到（调用方要自己补刷）
 ---
---- v2.68：以前这里只调 Screen:setRotationMode 就完事，于是退出看板后三四秒里
---- 阅读页还会按横屏版式排（正文挤在左上）。原因和 v2.57 在 rotateScreen 里踩到的
---- 是同一个：Screen:setRotationMode 只改内部旋转计数、重建 blitbuffer，
---- 真正「按新尺寸重排」是 ReaderView:onSetRotationMode → rotate() 里做的
---- （SetDimensions → recalculate）。绕过它就没人重排，只能等某个迟到的事件自愈。
---- 走 ui.view:onSetRotationMode 时重排是**同步**完成的，事件返回时版面已经对了，
---- 所以这里不需要再延时补刷——「等重排完再刷」等于「事件返回后再刷」。
+--- 走 ui.view:onSetRotationMode 恢复方向：Screen:setRotationMode 只改内部计数，
+--- 真正的按新尺寸重排在 ReaderView:onSetRotationMode → rotate() 里同步完成。
+--- 绕过它阅读页会晚几秒才按横屏重排；走它则事件返回时版面已对，无需延时补刷。
 --- 拿不到入口时才退回直接 set，并让 close() 那侧补一刷兜底。
 function Dashboard:restoreRotation()
     local base = self.base_rotation
@@ -4001,17 +3762,14 @@ function Dashboard:setOrientation(mode)
     end
     G_reader_settings:saveSetting("dashboard_orientation", mode)
     if G_reader_settings.flush then G_reader_settings:flush() end
-    -- v2.64：转屏后只画一遍（原来这里 refreshLayout + setDirty 又补排一次，
-    -- 整屏 full 刷两回 = 转一次方向黑闪两下）。
-    -- refreshLayout 内部已经是 setDirty(nil, "full")，外面不用再补一次。
+    -- 转屏后只画一遍：refreshLayout 内部已发整屏刷新，外面不用再补。
     self:relayoutAfterRotate(rotated)
     return rotated
 end
 
---- 左右滑动：在「竖屏 ↔ 横屏」之间来回切。
---- 以前这里只是把版面重建一次，而 Kindle 没有重力感应、Screen 尺寸永远不变，
---- 所以不管机器怎么摆、滑多少次，出来都是竖屏那一套（提示也恒为「竖屏」）。
---- 现在改成真的转屏幕：转完尺寸互换，横屏版式才有 1448x1072 的可用空间。
+--- 左右滑动：在竖屏 ↔ 横屏之间切换。
+--- Kindle 没有重力感应、Screen 尺寸不会自己变，只重建版面仍是竖屏；
+--- 需真的转屏幕让尺寸互换，横屏版式才有 1448x1072 的可用空间。
 function Dashboard:relayoutFromGesture()
     if not self.shown then return end
     -- 以「当前实际排版」为准取反，不能看屏幕尺寸：转屏失败退化成纯版式切换时，
@@ -4023,11 +3781,8 @@ function Dashboard:relayoutFromGesture()
         to_landscape = not self:screenIsLandscape()
     end
     local rotated = self:setOrientation(to_landscape and "landscape" or "portrait")
-    -- v2.66：转成了就不再弹提示。滑一下，屏幕本身就是回执——画面方向变了、版式
-    -- 换了一套，再补一句「已转为横屏」属于废话；而且 InfoMessage 是盖满全屏的控件，
-    -- 它自己要刷一次，刚在前一版省下来的「多刷一下」正好从这儿又回来了。
-    -- 只有「转不动、退化成只换版式」才提示：那种情况画面方向不变，用户判断不出
-    -- 到底是没反应还是生效了。
+    -- 转成功时不弹提示：画面方向已变即回执，InfoMessage 反而要多一次全屏刷新。
+    -- 仅「转不动、只换版式」时提示，否则用户分不清是没反应还是已生效。
     if not rotated then
         UIManager:show(InfoMessage:new{
             text = to_landscape and T("已切换为横屏版式（本机不支持转屏）")
@@ -4781,12 +4536,9 @@ function Dashboard:logLayoutDiag(tag, body, avail_w, avail_h)
     logger.warn(string.format("dashboard[diag/%s] 版心 %dx%d，内容实测 %dx%d", tag, avail_w, avail_h, bw, bh))
 end
 
---- 文本控件工厂：字号与颜色统一在这里处理
----
---- 字号一律传「设计单位」，**不要乘 ctx.S**。Font:getFace 内部会调
---- Screen:scaleBySize()（frontend/ui/font.lua:276），而它的实现正好是
---- ceil(px * min(屏宽,屏高) / 600)，与 ctx.S 是同一条公式。之前两边各乘一次，
---- 文字被放大到 1.79 倍两遍，真机实测内容 1500x1902 撑破 1020x1396 的版心。
+--- 文本控件工厂：字号与颜色统一在这里处理。
+--- 字号传设计单位，不要乘 ctx.S：Font:getFace 内部已按
+--- ceil(px * min(屏宽,屏高) / 600) 缩放，与 ctx.S 同公式，重复缩放会撑破版心。
 function Dashboard:makeText(ctx, str, px, opts)
     opts = opts or {}
     local size = math.max(11, math.floor(px))
@@ -4822,19 +4574,10 @@ function Dashboard:makeNum(ctx, str, px, opts)
     return self:makeText(ctx, str, px, opts)
 end
 
---- 把纵向余量吸进「分块之间的空白」。
---- 只放大 mkPad 打上 is_gap 标记的顶层留白行：字号不动、宽度不动（左右只剩 52px
---- 余量，任何放大字号的改法都会立刻横向撑破版心）。块内部的 mkPad 在子控件里，
---- 不在 body 顶层，天然不受影响。
----
---- 判定必须靠显式标记，**绝对不能**用「row.color == nil」这类逐字段探测：
---- COLOR_BLACK 是 ffi cdata（ffi/blitbuffer.lua:161 `Color8 = ffi.typeof(...)`），
---- LuaJIT 里 cdata 与 nil 比较会走 ColorRGB32_mt.__eq，而它第一行就是
---- color:getColorRGB32()，参数为 nil 直接崩：
----   ffi/blitbuffer.lua:601: attempt to index local 'color' (a nil value)
----   ← main.lua:1079 stretchGaps ← build ← createRoot ← refreshLayout ← open
---- 这是真机 crash.log 里实测到的崩溃（2026-11-11 20:12），桩件抓不到：桩件里
---- COLOR_BLACK 是数字 255、跑的是 PUC Lua，`table == nil` 不会触发 __eq。
+--- 把纵向余量吸进顶层留白行：只放大 mkPad 打上 is_gap 标记的 h，字号与宽度不动
+--- （左右仅剩 52px 余量，放大字号会撑破版心）。块内 mkPad 不在 body 顶层，不受影响。
+--- 判定必须用显式标记，不能用「row.color == nil」逐字段探测：COLOR_BLACK 是 ffi cdata，
+--- LuaJIT 中 cdata 与 nil 比较会触发 ColorRGB32_mt.__eq，其内部解引用 nil 会崩溃。
 local function stretchGaps(body, vk)
     if not vk or vk == 1 then return end
     for i = 1, #body do
@@ -4846,12 +4589,10 @@ local function stretchGaps(body, vk)
     end
 end
 
---- 反解「分块之间的空白最多能放大到几倍」：纯算术，一棵树都不建。
---- v2.68：以前是逐档建树试探（VK_STEP 一档建一棵，最多 15 棵），但总高对 vk 是
---- **线性**的——stretchGaps 只把顶层 is_gap 行的 h 乘以 vk，字号、宽度、其他行都不动：
----     总高(k) = 固定部分 + Σ floor(该行原高 × k)
---- 所以量一次就能反解出最大档位。取整必须逐行 floor 算，不能拿「平均高 × 行数」估：
---- 十几行各向下取整，累计能差出几十像素，估出来的档位会撑破版心。
+--- 反解「分块空白最多能放大几倍」：纯算术，不建树。
+--- 总高对 vk 是线性的：stretchGaps 只缩放顶层 is_gap 行的 h，
+--- 总高(k) = 固定部分 + Σ floor(该行原高 × k)，故量一次即可反解最大档位。
+--- 取整须逐行 floor 计算：用「平均高 × 行数」估算会累计偏差、撑破版心。
 local function fitGapScale(body, base_h, limit_h)
     local gaps, gap_sum = {}, 0
     for i = 1, #body do
@@ -4948,16 +4689,9 @@ function Dashboard:createRoot()
         S = S * FIT_STEP
     end
 
-    -- 装得下就再往上撑：把纵向余量吸进分块之间的空白。
-    -- 竖屏 PW3 上余量有 180px 左右，撑到 1.4~1.6 倍才吃满，上下不再空出两条大带。
-    --
-    -- v2.68：原来这里是「建树试探」——build(1) 之后按 VK_STEP 逐档 build(k) 直到
-    -- 超限，最后再 build(vk) 落到真正显示的那一棵。一次重排要建 5 棵树，前 4 棵
-    -- 建完就扔（日历版式最坏 14 棵、近 4000 个 TextWidget）。改成反解之后只建 1 棵：
-    -- 直接对试排出来的那棵树拉伸空白，一次都不用重建。
-    -- 顺带解决了原代码最后那次重建要处理的副作用：buildPortrait 会把
-    -- self.clock_widget 指向当次建的控件，被否决的试探树不进控件树，时钟就刷不动了；
-    -- 现在试排的树就是最终那棵，不存在指向废树的问题。
+    -- 装得下就把纵向余量吸进分块空白（竖屏 PW3 余量约 180px）。
+    -- 用反解算缩放系数、直接拉伸试排出的那棵树，只建一棵：
+    -- 避免逐档建树试探（最多十几棵）的开销，也保证 clock_widget 指向最终显示的树。
     local vk = 1
     if bs.h <= avail_h and bs.w <= avail_w then
         vk = fitGapScale(body, bs.h, avail_h)
@@ -4982,9 +4716,8 @@ function Dashboard:createRoot()
         dimen = Geom:new{ w = W, h = H },
     }
 
-    -- 全屏纸底：WidgetContainer 不会自动填背景，必须自己刷。
-    -- v2.53 起铺 0xEE 而不是纯白 —— 三张白卡浮在微灰的纸上，卡与纸之间就有了
-    -- 层次（纯白底上再画白卡，等于什么都没画）。
+    -- 全屏纸底：WidgetContainer 不自动填背景，须自己刷。铺 0xEE 灰而非纯白，
+    -- 让白卡浮在微灰纸底上形成层次（纯白底上画白卡等于没画）。
     root.paintTo = function(self, bb, x, y)
         bb:paintRect(x, y, W, H, PAPER)
         local child = self[1]
@@ -5097,8 +4830,7 @@ function Dashboard:createRoot()
 end
 
 --- 顶部条：城市 + 时区（左） / 电量（右），两端撑满。
---- v2.53 减信息：去掉了「更新于 16:18」——那是 A 区大钟已经回答过的问题，
---- 而它把顶栏挤成三段等宽的碎块。数据时刻挪到页脚，只在低头找的时候才需要。
+--- 不显示「更新于」：大钟已给出时间，数据时刻挪到页脚，避免把顶栏挤成三段。
 function Dashboard:buildHeader(ctx, pad_lr)
     local W, S = ctx.body_w or ctx.W, ctx.S
     local avail = W - pad_lr * 2
@@ -5111,9 +4843,7 @@ function Dashboard:buildHeader(ctx, pad_lr)
     local net = self:ctxNet(ctx)
     if net.wifi_on ~= nil then
         if net.wifi_on == false then
-            -- v2.59：未开启改用汉字。那套「只亮内段 + 斜杠」要跟"未连接"的
-            -- 「三段弧 + 斜杠」并排比才分得清；顶栏只出现一枚时两者看着是同一张图，
-            -- 图形反而比字模糊。三个汉字 17px 占 51px，比图标加间距的 74px 还窄。
+            -- 未开启用汉字：单枚图标与「未连接」难区分，文字反而更窄、更清楚。
             right_items[#right_items + 1] = self:makeText(ctx, T("未开启"), 14,
                 { color = INK2 })
             right_items[#right_items + 1] = mkPad(math.floor(12 * S), 1)
@@ -5144,12 +4874,9 @@ function Dashboard:buildHeader(ctx, pad_lr)
     end
     local right = HorizontalGroup:new(right_items)
 
-    -- 左侧：城市名一档、时区一档，靠字号与颜色分层，不再用「·」串成一句。
-    --
-    -- v3.3 曾把这一组改成居中，理由是「Kindle 原生状态栏每分钟重绘，把靠左的城市名
-    -- 上半截反复擦掉」——**那个理由是错的**，成立的基础是读 `/dev/fb0` 的像素：
-    -- framework 确实会把状态栏（时间/电量/WiFi）写进 fb0，但**不触发 e-ink 波形提交**，
-    -- 所以缓冲区里有、屏上没有（真机照片 vs 同刻抓帧已核对）。v3.4 恢复靠左。
+    -- 左侧：城市名与时区分档，靠字号与颜色分层，不用「·」串成一句，统一左对齐。
+    -- 注：framework 会把状态栏写进 /dev/fb0 但不触发 e-ink 波形提交，
+    -- 缓冲区有、屏上没有，因此无需为它调整对齐。
     local min_fill = math.floor(16 * S)
     local tz = self:makeText(ctx, I18n.headerTz(ctx.tz), 17, { gray = true })
     local left_w = math.floor(avail - right:getSize().w - min_fill)
@@ -5213,10 +4940,8 @@ function Dashboard:buildStatCells(ctx, total_w, items, box_h)
     local n = #items
     local S = ctx.S
     local cell_w = math.floor((total_w - (n - 1)) / n)
-    -- v2.53：格子高度跟着卡片可用高走。原来是死板的 86 设计单位，
-    -- 卡一变高就在格子下面空出一截——三格里"湿度 / 44% / 南风"挤在上半，下半全空。
-    -- 改成「三行字量出固定高，剩余按 4:6 分给两个间距」：标签贴数值、数值离注远一点，
-    -- 眼睛先读数值。这也顺便让 2 格（电量 / 网络）和 3 格长得一样高。
+    -- 格子高度随卡片可用高：三行字量出固定高，剩余按 4:6 分给两个间距，
+    -- 让标签贴数值、数值离注释稍远，视觉上先读数值；2 格与 3 格同高。
     local function lineH(px) return math.floor(px * S * 1.363) end
     -- 图标与数值同高（32du ≈ 57px）。放在 17du 的标签行里只有 43px，
     -- 水滴、刻度盘那些轮廓在 300ppi 上会发虚、认不出是什么 ——
@@ -5232,11 +4957,8 @@ function Dashboard:buildStatCells(ctx, total_w, items, box_h)
     local gap_a = math.floor(slack * 0.4)
     local gap_b = math.max(0, slack - gap_a)
 
-    -- v2.56：三格原先各自居中，谁的内容宽一点就先从中间散开——
-    -- 结果三枚图标各在不同 x 上，三行文字也各在各的轴线上，看着"没对齐"。
-    -- 做法改成「先量出最宽那一格，给三格同一个内容块宽」：块宽一旦相同，
-    -- 块内的标签左沿、图标左沿、数值左沿在三格里就是同一组坐标，
-    -- 块再以 cell_w 居中，整条还保持居中。对齐和居中不是二选一。
+    -- 三格共用同一内容块宽（取最宽那格）：块内标签、图标、数值的左沿在三格中对齐，
+    -- 同时整块以 cell_w 居中；若各自居中会因内容宽度不同而轴线错开。
     local rows, block_w = {}, 0
     for i, it in ipairs(items) do
         local tag = self:makeText(ctx, it[1], 17, { color = INK2 })
@@ -5259,9 +4981,8 @@ function Dashboard:buildStatCells(ctx, total_w, items, box_h)
     end
     block_w = math.min(block_w, cell_w)
 
-    -- 三格铺满整条内容列（块左沿贴版心左沿），两格仍旧各自居中在自己的半格。
-    -- 为什么要分开：三格里第一块的左沿就是整页的"左轨"，上面几张卡的块头都在这条线上，
-    -- 它一缩进 50px 就断了；两格时居中在 1/4 与 3/4 才是稳的（贴两边会显得被拉开）。
+    -- 三格铺满整条内容列（首块左沿即整页左轨，与其他卡的块头对齐）；
+    -- 两格各自居中在半格，贴两边反而显得被拉开。
     local split = (n >= 3)
     local gap_x = split and math.max(0, math.floor((total_w - block_w * n) / (n - 1))) or 0
 
@@ -5301,14 +5022,10 @@ end
 --- 建一个区：按当前配置取组件 → 在固定盒子里从 k=1 起逐档收紧字号，直到装得下。
 --- 盒子宽高固定，组件内容在盒内居中（Stack 默认居中对齐），所以换组件不会
 --- 牵动别的区；装不下也绝不裁切，只记日志交给 createRoot 的全局缩放兜底。
---- 取一枚图标。size 是像素边长（已乘 S），opts 里可带 color / slash / value / max / lit。
---- 名字写错时返回一块等大的留白而不是崩：图标是装饰层，不该阻断整屏绘制。
----
---- v2.58：优先用 icons/ui/ 下预渲染的位图，没有对应尺寸再退回现场矢量绘制。
---- 为什么改：Icon 画弧和圆心要走 bb:paintCircle，真机 KOReader 与本地桩件
---- 对它的第 5 个参数解释不一致（真机当布尔 filled、桩件当线宽），于是
---- 「预览干净、真机在图标周围多出孤立墨点」。位图一个像素一个值，
---- 画成什么样就是什么样，也不会越出自己的方框。
+--- 取一枚图标。size 是像素边长（已乘 S），opts 可带 color / slash / value / max / lit。
+--- 名字写错返回等大留白而非崩溃：图标是装饰层，不应阻断整屏绘制。
+--- 优先用 icons/ui/ 下的预渲染位图，缺尺寸再退回矢量绘制：位图避免
+--- bb:paintCircle 在真机与桩件间参数解释不一致导致的孤立墨点，也不会越出方框。
 function Dashboard:icon(name, size, opts)
     opts = opts or {}
     local px = math.max(8, math.floor(size))
@@ -5375,10 +5092,8 @@ function Dashboard:iconBitmap(name, px, opts)
     -- 位图是死色，不能像矢量那样运行时改 color：电量网络卡里"已连接"用纯黑、
     -- 其余用 0x66，所以黑墨那一份单独存（后缀 -b）。
     --
-    -- 用显式标记 opts.black，**不要**写 opts.color == COLOR_BLACK：真机上
-    -- COLOR_BLACK 是 ffi cdata，与另一个 cdata 比较会走 ColorRGB32_mt.__eq
-    -- （ffi/blitbuffer.lua:602 attempt to index local 'self'），桩件里是数字、永远测不出来。
-    -- v2.59 上机即崩在 buildZone → icon → iconBitmap 这条路上，就是这一行。
+    -- 用显式标记 opts.black，不能用 opts.color == COLOR_BLACK：后者是 ffi cdata，
+    -- 与 cdata 比较会走 ColorRGB32_mt.__eq 并在解引用时崩溃。
     if opts.black then rel = rel .. "-b" end
     local cache = self._icon_bitmap_cache
     if not cache then
@@ -5405,8 +5120,8 @@ function Dashboard:buildZone(ctx, orient, key, box_w, content_w, box_h)
     local id = self:ctxZoneLayout(ctx)[orient][key]
     local comp = COMPONENTS[id] or COMPONENTS[ZONE_DEFAULT[orient][key]]
     local method = comp.build
-    -- v2.53：盒子变成一张卡片。box_w 是卡宽，content_w 是卡内可用宽
-    -- （调用方按 box_w - 2*card_pad 算好传进来），box_h 含上下内边距。
+    -- box_w 是卡宽，content_w 是卡内可用宽（调用方按 box_w - 2*card_pad 传入），
+    -- box_h 含上下内边距。
     local S = ctx.S
     local cpad = math.floor(ZONE_SPEC[orient].card_pad * S)
     local inner_h = math.max(1, box_h - cpad * 2)
@@ -5452,8 +5167,8 @@ function Dashboard:buildZone(ctx, orient, key, box_w, content_w, box_h)
     return box
 end
 
---- 一条横向分隔线（宽度取版心宽，与四边留白对齐）
---- v2.53：三区改成卡片之后，页面上不再有通栏黑线；仅保留给卡内细分隔用。
+--- 一条横向分隔线（宽度取版心宽，与四边留白对齐）。三区用卡片分区后，
+--- 页面不再有通栏黑线，此线仅用于卡内细分隔。
 local function softRule(w, px, color)
     return Solid:new{
         dimen = Geom:new{ w = w, h = math.max(1, math.floor(px)) },
@@ -5466,7 +5181,7 @@ function Dashboard:buildPortrait(ctx)
     local W, S = ctx.body_w or ctx.W, ctx.S
     local spec = ZONE_SPEC.portrait
     -- 顶栏与卡片**内容列**对齐（不是与卡片外沿对齐）：卡有内边距，顶栏跟着内缩，
-    -- 于是页面上只有一条左基准线。原来顶栏缩进 26px、正文缩进 76px，三个边距并存。
+    -- 顶栏与卡片内容列对齐，页面上只有一条左基准线。
     local cpad = math.floor(spec.card_pad * S)
     local content_w = W - cpad * 2
     local gap = math.floor(spec.gap * S)
@@ -5509,9 +5224,8 @@ function Dashboard:buildLandscape(ctx)
 
     push(mkPad(W, gap))
 
-    -- 下半区：左 B / 右 C 两张卡，中间只留纸底的空隙（原来是一条竖黑线，
-    -- 在两张白卡之间等于多画了一道边）。
-    -- 两张卡加起来必须等于版心宽 W（A 卡也是 W），右沿才对得齐
+    -- 下半区：左 B / 右 C 两张卡，中间留纸底空隙。两卡宽度之和须等于版心宽 W
+    -- （与 A 卡同宽），右沿才对齐。
     local bw, cw = self:lowerWidths(W, S)
     local lower_h = math.floor(spec.lower * S)
 
@@ -5597,10 +5311,8 @@ function Dashboard:compLunar(ctx, w, h, k)
     local rows = {}
     local function push(x) rows[#rows + 1] = x end
 
-    -- 块头左对齐、17du / 0x66，与「待办」那些卡的块头对齐成一条线。
-    -- 原来是居中，在一列全是左对齐的卡里显得没站住。
-    -- 注意：HorizontalGroup 的 align 管的是**垂直**方向，合法值只有 top/bottom/center；
-    -- 真机不认 "left"（走 else 分支直接不绘制），v3.18 统一改用 "top"。
+    -- 块头左对齐、17du / 0x66，与其他卡的块头成一条线。
+    -- HorizontalGroup 的 align 管垂直方向，只认 top/bottom/center，用 "top"。
     push(HorizontalGroup:new{
         align = "top",
         self:makeText(ctx, T("农历"), math.floor(17 * k), { color = INK2 }),
@@ -5609,12 +5321,9 @@ function Dashboard:compLunar(ctx, w, h, k)
 
     local big_txt = I18n.lunarMonthDay(ctx.lunar)
     if I18n.lang() == "en" then
-        -- 英文这两段都长（Month 10, Day 4 / Year of the Horse），并排要 1200 px，
-        -- 竖屏 920 放不下，横屏下半区两卡等宽（v3.21，约 680）更放不下。
-        -- 改成三段居中竖排：宽度只取决于最长的一行，且总高比原来两行 side 还略低。
-        -- 横屏下半区卡只有 680 左右宽（竖屏 920），54 号的 "Month 10, Day 4" 要 800，
-        -- 靠 max_width 会折成两行（"Month 10, Day" / "4"），很难看。
-        -- 所以先按宽度逐档降字号，降到 30 号仍放不下才退回折行兜底。
+        -- 英文竖排三段：并排需约 1200px，超出竖屏 920 与横屏卡宽约 680。
+        -- 竖排宽度只取决于最长一行；先逐档降字号，降到 30 号仍放不下才折行兜底
+        -- （max_width 直接折行会把 "Month 10, Day 4" 拆成难看的两行）。
         local big_px = math.floor(54 * k)
         local floor_px = math.max(28, math.floor(30 * k))
         local big = self:makeText(ctx, big_txt, big_px)
@@ -5660,9 +5369,8 @@ function Dashboard:compLunar(ctx, w, h, k)
     local term_text, ratio = self:termText(ctx, true)
     push(HorizontalGroup:new{
         align = "center",
-        -- 两处都为了英文：同一句英文的字符数是中文的三倍左右。
-        -- ① 字号 26→23：实测 26 号时该行占 878/920，真机 ASCII 略宽就会折行；
-        -- ② max_width 兜底：不给上限时它连 1214 都敢画出去（溢出屏幕）。
+        -- 英文字符数约为中文三倍：字号降到 23（26 号在窄卡会折行），
+        -- 并用 max_width 兜底防止溢出。
         self:makeText(ctx, term_text,
             math.floor((I18n.lang() == "en" and 23 or 26) * k), { max_width = w }),
     })
@@ -5740,9 +5448,7 @@ end
 --- 月历：格子边长受字号与盒宽双重约束；富余的横向空间优先给列距，
 --- 这样 7 列会铺开到接近内容列宽，而不是挤在中间、两侧各空一大片。
 function Dashboard:compCalendar(ctx, w, h, k)
-    -- 竖屏 A/B 改等高 258 后，内容高只有 230 设计单位；原来 36du 行高会把
-    -- 月历压到 k=0.76，和同排其他卡的字号差一档。矮卡走紧凑档让 k=1 装下；
-    -- 横屏 B 区（约 267du）不触发，版式保持原样。
+    -- 矮卡（内容高 230du）走紧凑档，避免月历被压到 k=0.76 与同排卡差一档字号。
     local compact = h < math.floor(250 * ctx.S)
     local cell_w, col_gap = self:calendarMetrics(w, ctx.S, k, compact)
     local cal = self:buildCalendar(ctx, cell_w, k, col_gap, compact)
@@ -5768,8 +5474,8 @@ function Dashboard:compSidePanel(ctx, w, h, k)
     return self:buildSidePanel(ctx, w, k, h)
 end
 
--- ---------------------------------------------------------------- v2.45 新组件
--- 统一约定（与前面五个组件一致）：
+-- ---------------------------------------------------------------- 预报类组件
+-- 统一约定：
 --   · 字号传「设计单位」，Font:getFace 内部会乘短边倍率；
 --   · 图标边长、间距这类像素量必须自己乘 ctx.S；
 --   · 盒子高度 h 是像素，用来判断装不装得下；
@@ -5824,10 +5530,8 @@ function Dashboard:compClockBig(ctx, w, h, k)
     self.clock_text = string.format("%02d:%02d", ctx.now.hour, ctx.now.min)
     self.clock_widget = self:makeNum(ctx, self.clock_text,
         math.floor((land and 88 or 124) * k))
-    -- v2.56：原来 align = "center"，日期在时钟的**盒子**里居中——
-    -- 时钟盒子比字形宽，日期就被推到右下方一百多像素，看着像缩进了一级。
-    -- 同一件事（时钟 + 日期）在「时钟与天气」里是左对齐的，这里必须一样：
-    -- 同一信息不许有两种对齐方式。
+    -- 时钟与日期左对齐，与「时钟与天气」保持一致：居中会因时钟盒子比字形宽
+    -- 而把日期推到右下，看着像缩进一级。
     return VerticalGroup:new{
         align = "left",
         self.clock_widget,
@@ -5924,10 +5628,8 @@ function Dashboard:compToday3d(ctx, w, h, k)
         return mkBox(cell_w, num_slot, self:makeText(ctx, str, math.floor(px * k)))
     end
 
-    -- 第 4、5 行（现象 / 高低温）也做成定高槽，四列共用：
-    -- 原来只有今天列有这两行，明天起的列停在高低温上，于是「11 度」落在了
-    -- 第二列「晴」那一行的同一水平线上 —— 一条横线穿过两个不相干的数据，
-    -- 读者会以为它们是一回事。现在每列都是 标签/图标/高/现象/区间 五行。
+    -- 第 4、5 行（现象 / 高低温）做成定高槽、四列共用：每列统一
+    -- 标签/图标/高/现象/区间 五行，避免相邻列的不同数据落在同一水平线上被误读。
     local cond_px = 20
     local range_px = 17
     local cond_h = textLineH(cond_px, S, k)
@@ -5990,8 +5692,8 @@ function Dashboard:compWeek(ctx, w, h, k)
     local as_columns = land and h < math.floor(400 * S)
 
     if as_columns then
-        -- 七列各吃 w/7：竖屏设备被强制成横屏版式时 B 区只有 413~420 px，
-        -- 原来那套字号排下来要 430 px，得整块缩到 k=0.94。窄盒里各降一档就正好。
+        -- 七列各吃 w/7：窄盒（如竖屏设备强制横屏版式时 B 区 413px）逐档降字号，
+        -- 比整块缩到 k=0.94 更合适。
         local narrow = w < math.floor(300 * S)
         local label_px = narrow and 14 or 16
         local icon_du = narrow and 24 or 30
@@ -6016,11 +5718,8 @@ function Dashboard:compWeek(ctx, w, h, k)
         return spreadRows(blocks, w)
     end
 
-    -- 逐行：日期靠左、温度靠右，中间用弹性留白撑开。
-    -- 不这么排的话 7 行会挤在版面中间、右侧空一大片（实测过：整块只占 350/920）。
-    -- 竖屏 A/B 等高后内容高 230du，原来的「dense」档仍要 k=0.94 才装下。
-    -- 矮卡再收一档：行距 4→2、字号各降 1du，七行按 k=1 排进等高卡。
-    -- 横屏 A/B（≥267du）不进 dense，版式不变。
+    -- 逐行日期靠左、温度靠右，中间弹性留白撑开，避免七行挤在中间右侧空一大片。
+    -- 矮卡（内容高 230du）用 dense 档：行距与字号各收一档，七行按 k=1 装下。
     local dense = h < math.floor(250 * S)
     local label_px = dense and 16 or 19
     local hi_px = dense and 19 or 22
@@ -6260,9 +5959,7 @@ function Dashboard:readingStack(ctx, w, h, k, info, f)
     local S = ctx.S
     local function px(n) return math.floor(n * S * k) end
 
-    -- 先把下半部建出来量高度，再倒推封面能给多高。
-    -- 反过来做（先按比例定封面）会在盒子偏矮时把三栏顶出卡片：
-    -- h=478 那档实测差 1 px，桩件当场拦下来了。
+    -- 先建下半部量高度，再倒推封面高度；先定封面会在矮盒里把三栏顶出卡片。
     local stat = self:readingStatRow(ctx, w, k, f)
     local sep_h = math.max(1, math.floor(S))
     -- 没有统计行时，下半部就是 0：封面可以一直长到盒子底，
@@ -6441,8 +6138,7 @@ function Dashboard:compSunMoon(ctx, w, h, k)
     local moon = self:moonInfo(ctx)
     local day = self:dailyAt(1)
     local daylen = minutesBetween(d.sunrise, d.sunset)
-    -- v2.53：阈值从 250 降到 190 —— C 卡扣掉卡片内边距只剩 ~214px，
-    -- 按老阈值「白昼 / 月升月落」两行永远不显示，卡里空一大片。
+    -- 阈值 190：C 卡扣内边距仅约 214px，再高会让「白昼 / 月升月落」两行不显示。
     local tall = h >= math.floor(110 * S)
     -- 三列各占 (w - 2×列距)/3：窄盒里大字再按 36 设计单位会被挤破，按盒宽退到 26
     local big_px = (w < math.floor(300 * S)) and 26 or (tall and 36 or 32)
@@ -6576,10 +6272,9 @@ function Dashboard:compAirDetail(ctx, w, h, k)
     }
     local rows = { align = "left" }
 
-    -- 六项按 POLLUTANT_ORDER 轮询：缺哪项就补一格 "--"，格子不错位。
-    -- 每格拆成「标签（0x66 / 17du）+ 数值（26du）」两段：标签定宽、数值在格内右对齐，
-    -- 六项的数字才会纵向成一条竖线。原来是一整串「PM2.5 42 µg/m³」，
-    -- 位数一变（4 → 112）后面的文字就跟着漂。
+    -- 六项按 POLLUTANT_ORDER 轮询，缺项补 "--" 保持格子不错位。
+    -- 每格拆成定宽标签 + 格内右对齐数值，使六项数字纵向成一条竖线；
+    -- 一整串「PM2.5 42 µg/m³」会因位数变化（4 → 112）让后面的文字漂移。
     local order = I18n.POLLUTANT_ORDER
     local cols_data = {}
     local label_w, val_w = 0, 0
@@ -6626,8 +6321,7 @@ function Dashboard:compAirDetail(ctx, w, h, k)
     local bar_gap = math.floor(5 * S * k)
     local row_h = textLineH(26, S, k)
     for i = 1, #cols_data, per_row do
-        -- 这里必须写 top：HorizontalGroup 的 align 是垂直方向，真机只认 top/bottom/center，
-        -- 写 "left" 会让整行在真机上完全不绘制（v3.18 踩坑，桩件当时照画所以没抓到）。
+        -- align 管垂直方向，只认 top/bottom/center；写 "left" 真机会整行不绘制。
         local line = { align = "top" }
         for j = 0, per_row - 1 do
             local d = cols_data[i + j]
@@ -6668,11 +6362,8 @@ end
 function Dashboard:compBatteryNet(ctx, w, h, k)
     local S = ctx.S
     local net = self:ctxNet(ctx)
-    -- 网络这格原来在 38du 的大字位上写「未连接」三个汉字：占掉半个格宽，
-    -- 而且"信号弱"和"没开 WiFi"看起来一模一样。改成状态图标 ——
-    --   已连接 = 三段弧 / 未连接 = 三段弧 + 斜杠。
-    -- v2.59：未开启又改回汉字。它和"未连接"差的就是少亮两段弧，单看一枚
-    -- 图标分不出是哪个；而"没开 WiFi"是最需要一个动作的状态，宁可让它占宽。
+    -- 网络用状态图标：已连接 = 三段弧，未连接 = 三段弧 + 斜杠。
+    -- 未开启用汉字（图标与「未连接」难以区分，而这是最需要动作的状态）。
     local wifi
     local wpx = math.floor(50 * S)
     if net.wifi_on == true and net.connected then
@@ -6686,12 +6377,9 @@ function Dashboard:compBatteryNet(ctx, w, h, k)
         wifi = self:makeText(ctx, "--", 24, { color = INK2 })
     end
 
-    -- 电量：壳体本身就在编码百分比（填充比例），数字只做精确读数。
-    -- 原来把电池塞进标签行 34px 的图标位，细节全糊在一起，只剩一个方框 ——
-    -- 那是"加了个图标"，不是"图形化"。
+    -- 电量：壳体以填充比例编码百分比，数字只做精确读数；不用标签行的 34px 图标位，
+    -- 那里细节会糊成一团。壳体收一档（52×16），避免实心块比数字还抢眼。
     local cap = net.cap
-    -- 壳体尺寸收一档（64×21 → 52×16）：原来的电池是一大块实心黑，
-    -- 比旁边的 58% 还重，一张卡里最响的成了"配角"。图形该做定语，数字才是主语。
     local battery = HorizontalGroup:new{
         align = "center",
         BatteryGauge:new{
@@ -6705,19 +6393,20 @@ function Dashboard:compBatteryNet(ctx, w, h, k)
         self:makeNum(ctx, cap and string.format("%d%%", cap) or "--", 28),
     }
 
-    -- v3.22 新增两项脚注，都放进既有的 note 位（不新增行、不改格子结构）：
-    --   电量格：充电中 → 「充满 约Xh」；放电 → 「剩余 Xh Ym」/「剩余 约Xd」
-    --   网络格：已连接 → IP；未连接/取不到 → 留空（零值不印）
-    -- 这里的分钟数来自 netInfo 的缓存读数，不额外读设备。
+    -- 两项脚注放进既有 note 位，不新增行：电量格显示充电/剩余时长，网络格显示 IP；
+    -- 取不到就留空。分钟数来自 netInfo 缓存，不额外读设备。
     local battery_note
     local mins = net.time_min
+    -- 估算值加「约」与 sysfs 实测值区分，不把估算伪装成精确读数。
+    local dur = mins and self:fmtDuration(ctx, mins) or ""
+    if dur ~= "" and net.time_estimated then dur = T("约") .. dur end
     if net.charging then
         battery_note = T("充电中")
-        if mins and mins > 0 then
-            battery_note = battery_note .. "  " .. self:fmtDuration(ctx, mins)
+        if dur ~= "" then
+            battery_note = battery_note .. "  " .. dur
         end
-    elseif mins and mins > 0 then
-        battery_note = T("剩余") .. " " .. self:fmtDuration(ctx, mins)
+    elseif dur ~= "" then
+        battery_note = T("剩余") .. " " .. dur
     end
     local net_note = net.connected and net.ip or nil
 
@@ -6745,10 +6434,8 @@ function Dashboard:fmtDuration(ctx, mins)
 end
 
 -- ---------------------------------------------------------------- 倒数日 / 待办
--- 这两个组件的共同点：条数不确定，画几行由盒高决定。做法统一为
--- 「先建头部和大字位 → 量出实际高度 → 把剩余高度换算成行数」，
--- 而不是「按 k 档预估能放几行」：字体度量在真机与桩件之间差 1%，
--- 预估多一行就会顶出盒子（v2.45 的周预报就是这么错的）。
+-- 这两个组件条数不定，画几行由盒高决定：先建头部和大字位、量出实际高度，
+-- 再把剩余高度换算成行数。字体度量与设计预估有偏差，按 k 档预估行数会顶出盒子。
 
 --- 标题行：左标题，右侧可选小标签（置顶 / 2/5）。整行铺满盒宽。
 --- 标题 17du（30px，中文可读下限）用 0x66 而不是 0x88：它是块头，要压得住内容，
@@ -6812,9 +6499,8 @@ function Dashboard:countdownRow(ctx, w, k, name, right_text)
     }
 end
 
---- 倒数日（v3.10 左右分栏 + 居中大字）：左栏 = 块头贴左上 + 置顶大字位居中放大；
---- 右栏 = 其余倒数日列表，首行空一行。两栏之间一条浅灰竖线（上下各缩进 12% 卡高）。
---- 一屏同一件事只说一遍。
+--- 倒数日：左栏 = 块头贴左上 + 置顶大字位居中放大；右栏 = 其余列表，首行空一行。
+--- 两栏间一条浅灰竖线（上下各缩进 12% 卡高）。一屏同一件事只说一遍。
 function Dashboard:compCountdown(ctx, w, h, k)
     local S = ctx.S
     local v = Agenda.eventsView(ctx.now)
@@ -6848,9 +6534,8 @@ function Dashboard:compCountdown(ctx, w, h, k)
     local head = self:compHeadRow(ctx, left_w, k, T("倒数日"),
         v.focus_pinned and T("置顶") or nil)
     local f = v.focus
-    -- v3.10：大字位放大约 1.9 倍；v3.12 整栏下调两成（数字 84→68、
-    -- 还有 38→30、天 32→26、名称 42→34、日期 28→22），保留放大感但不再压栏。
-    -- 块头仍在卡左上角，信息块在块头下方居中。
+    -- 置顶大字位用 68（其余 30/26/34/22），保留放大感又不挤压右栏；
+    -- 块头在卡左上角，信息块在其下方居中。
     local big_px = 68
     local block = VerticalGroup:new{ align = "center" }
     -- 大字行按左栏宽度自适应：竖屏栏宽（约 390）放得下原字号，横屏窄栏（约 260）
@@ -7240,9 +6925,7 @@ end
 --- ctx 可省：桩件的断言直接调 instance:hintLine() 对文案，这时自己去取时区。
 function Dashboard:hintLine(ctx)
     local cfg = self:getConfig()
-    -- 手势提示默认关（v2.53）：它是「头三天有用、此后天天占一行」的东西。
-    -- 开关放 G_reader_settings 而不是 dashboard_config.lua，
-    -- 这样在设备上点一下就能切，不必插 USB 改文件。
+    -- 手势提示默认关（只在头几天有用），开关放 G_reader_settings 以便设备上直接切换。
     if G_reader_settings:readSetting("dashboard_show_hints") == true then
         local line = T("点按刷新 · 点卡片展开 · 上划退出 · 顶部下滑菜单 · 左右滑动换版式")
         if cfg.show_attribution then
@@ -7317,6 +7000,8 @@ function Dashboard:fetchWeather(manual)
     local overseas = city.global == true
 
     NetworkMgr:runWhenOnline(function()
+        -- 回调整体包 pcall：写盘抛错时也要复位 fetching，否则天气再也不更新。
+        local ok_cb, cb_err = pcall(function()
         local weather, air, err
         if not overseas then
             -- 请求三个接口是同步的，用 pcall 兜住意外错误，否则 fetching 标志会卡死，
@@ -7386,6 +7071,13 @@ function Dashboard:fetchWeather(manual)
                 self:refreshLayout("soft")
             end
         end
+        end)  -- pcall 包裹结束
+        -- 鲁棒复位：无论回调正常、拉取失败还是中途抛错，都必须放开标志，
+        -- 否则一次写盘异常就让天气永久停止更新（内层 7443 那行只在正常路径执行到）。
+        if not ok_cb then
+            logger.warn("dashboard: 天气拉取回调异常，已强制复位 fetching", tostring(cb_err))
+        end
+        self.fetching = false
     end)
 end
 

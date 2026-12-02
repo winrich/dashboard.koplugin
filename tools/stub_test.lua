@@ -2738,6 +2738,86 @@ do
     end
 end
 
+-- v3.23：验证 KOReader 同款电量估算回退。写成函数而非顶层 do 块，
+-- 避免新增局部变量把主 chunk 顶过 Lua 的 200 上限。
+function verify_batt_estimate()
+    -- 注入 batterystat 风格的统计：放电累计 36% / 56061s，当前 48% → 约 20.8h
+    local bs = LuaSettings:open(DataStorage:getSettingsDir() .. "/battery_stats.lua")
+    bs:saveSetting("discharging", { percentage = 36, time = 56061000000 })
+    bs:saveSetting("charging", { percentage = 24, time = 22112000000 })
+    instance._batt_est_cache = nil
+    -- 桩件的 batteryTimeMinutes 已被替换成返回 STUB_MINUTES（默认 nil），
+    -- 所以这里能直接测到 netInfo 的估算回退分支。
+    local saved_min = _G.STUB_MINUTES
+    _G.STUB_MINUTES = nil
+    local ni = instance:netInfo()
+    if not ni.time_min or ni.time_min <= 0 then
+        print("[FAIL] sysfs 读不到时没有回退到 batterystat 估算")
+        os.exit(1)
+    end
+    if ni.time_estimated ~= true then
+        print("[FAIL] 估算值没有标注 time_estimated=true，脚注不会加「约」")
+        os.exit(1)
+    end
+    -- 精度用显式传参验证（桩件当前电量是随机的，不能写死 netInfo 的数值）：
+    -- 56061s 耗 36% → 2.31%/h；若当前 48% → 约 1246 分钟（20.8h）
+    -- 注意清缓存：上面 netInfo 已用桩件电量缓存过一次，不清会命中旧值。
+    instance._batt_est_cache = nil
+    local drain_min = instance:estimateBatteryMinutes(48, false)
+    if not drain_min or drain_min < 1200 or drain_min > 1300 then
+        print("[FAIL] 放电估算偏差过大：期望 ~1246 分，实得 " .. tostring(drain_min))
+        os.exit(1)
+    end
+    -- 充电分支：22112s 充 24% → 当前 48% 充满约 799 分钟
+    instance._batt_est_cache = nil
+    local charge_min = instance:estimateBatteryMinutes(48, true)
+    if not charge_min or charge_min < 750 or charge_min > 850 then
+        print("[FAIL] 充电估算偏差过大：期望 ~799 分，实得 " .. tostring(charge_min))
+        os.exit(1)
+    end
+    -- 坏数据：零速率应返回 nil，不能崩
+    bs:saveSetting("discharging", { percentage = 0, time = 56061000000 })
+    instance._batt_est_cache = nil
+    local bad = instance:estimateBatteryMinutes(48, false)
+    if bad ~= nil then
+        print("[FAIL] 零耗电速率应返回 nil，实得 " .. tostring(bad))
+        os.exit(1)
+    end
+    -- 还原，避免污染后续用例
+    bs:delSetting("discharging")
+    bs:delSetting("charging")
+    instance._batt_est_cache = nil
+    _G.STUB_MINUTES = saved_min
+    EVENTS[#EVENTS + 1] = string.format(
+        "== v3.23 电量估算：sysfs 落空→netInfo 估算 %d 分（约），48%% 放电 %d 分 / 充满 %d 分，坏数据 nil ==",
+        ni.time_min, drain_min, charge_min)
+end
+verify_batt_estimate()
+
+-- v3.23 加固验证：天气回调内写盘（flush）抛错时，fetching 标志必须复位，
+-- 否则一次磁盘异常就让天气永久停止更新。用全局函数避免顶破主 chunk 的 200 变量上限。
+function verify_fetch_guard()
+    local cache = instance.cache
+    local orig_flush = cache.flush
+    -- 注入：flush 直接抛错，模拟磁盘满等写盘异常
+    cache.flush = function() error("stub flush disk full") end
+    instance.fetching = false
+    _G.STUB_QW_FAIL = false
+    -- 回调整体被 pcall 兜住，fetchWeather 不应向外抛错
+    local called, err = pcall(function() instance:fetchWeather(true) end)
+    cache.flush = orig_flush  -- 先恢复，避免污染后续用例
+    if not called then
+        print("[FAIL] flush 抛错时 fetchWeather 向外抛错：" .. tostring(err))
+        os.exit(1)
+    end
+    if instance.fetching ~= false then
+        print("[FAIL] flush 抛错后 fetching 未复位，天气会永久停止更新")
+        os.exit(1)
+    end
+    EVENTS[#EVENTS + 1] = "== v3.23 健壮性：天气回调 flush 抛错被兜住，fetching 已复位 =="
+end
+verify_fetch_guard()
+
 -- 检查总高度是否溢出屏幕（用当前实际屏幕尺寸：转屏后宽高会互换）
 local VW, VH = screen.getWidth(), screen.getHeight()
 local group = instance.root[1][1]

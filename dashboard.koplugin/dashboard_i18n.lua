@@ -1,5 +1,5 @@
 --[[--
-桌面看板的多语言文本表（v2.44）
+桌面看板的多语言文本表
 
 为什么不用 KOReader 的 `_()`：插件没有 .po 目录，`_()` 只会原样返回中文；
 而且看板是「常显在屏幕上的一页」，语言应当能独立于 KOReader 的界面语言切换
@@ -35,7 +35,7 @@ local EN = {
     ["风力"] = "Wind",
     ["体感"] = "Feels",
     ["今天"] = "Today",
-    -- 明天 / 后天：留给「今日+三日」「一周预报」两个未上线组件，暂未被引用
+    -- 明天 / 后天：由 dayLabel 拼出，静态扫描看不到，属动态引用
     ["明天"] = "Tomorrow",
     ["后天"] = "In 2 days",
     ["更新于"] = "Updated",
@@ -128,7 +128,7 @@ local EN = {
     ["立即刷新天气"] = "Refresh weather now",
     ["重新布局"] = "Relayout",
     ["休眠时显示看板（屏保）"] = "Show dashboard while asleep (screensaver)",
-    -- v2.60 顶层分成六组后的组名（原来是 15 条平铺，超过一页就会翻）
+    -- 顶层菜单六组的组名
     ["外观"] = "Appearance",
     ["界面配色"] = "UI theme",
     ["浅灰卡片风"] = "Card grey",
@@ -176,8 +176,7 @@ local EN = {
     -- 时区菜单的分组：北美与南美同属一个「美洲」组，避免两组都是三四项
     ["美洲"] = "Americas",
     ["自动检测我的位置（按 IP）"] = "Detect my location (by IP)",
-    -- 设备自身读不到系统时区时（Kindle 常见）才出现的时区项，
-    -- v3.2 起它是看板唯一的时区入口（原「选择时区」已并进来）
+    -- 设备自身读不到系统时区时（Kindle 常见）才出现的时区项，是看板唯一的时区入口
     ["本机时区"] = "Device time zone",
     ["已定位到：%s"] = "Located: %s",
     ["时区：%s"] = "Time zone: %s",
@@ -218,15 +217,12 @@ local EN = {
     ["已清除。凭据改由插件目录下的配置文件提供。"] = "Cleared. Credentials now come from the plugin config file.",
     ["已记住，下次打开看板时按这个方向显示"] = "Saved. Applied next time the dashboard opens.",
     ["已切换为横屏版式（本机不支持转屏）"] = "Landscape layout (this device cannot rotate).",
-    -- v2.66 起转屏成功不再弹提示，这两条只剩「转不动」的退化路径用得上
-    -- （双向都要能说明白，否则用户分不清是没反应还是生效了）
+    -- 仅在「转不动、只换版式」时用；双向都要说明，避免用户分不清是否生效
     ["已切换为竖屏版式（本机不支持转屏）"] = "Portrait layout (this device cannot rotate).",
 
     -- 页脚与提示
-    -- 英文必须比中文更短：中文 32 个字在 13 号字下已经占满 918/920，英文按字符数
-    -- 是中文的两倍多，写成 "Swipe up: exit · Swipe down: menu · Swipe: layout" 这种
-    -- 完整句会被压到 11 号还是差一点（实测 1012 > 920）。所以三个方向合成一条，
-    -- 只保留一次 "Swipe"。
+    -- 英文须压缩：13 号字下中文已占满 918/920，英文字符数约为中文两倍，
+    -- 三个方向合成一条、只保留一次 "Swipe" 才能放下。
     ["点按刷新 · 点卡片展开 · 上划退出 · 顶部下滑菜单 · 左右滑动换版式"] =
         "Tap: refresh · Card: list · Swipe up/down/side: exit/menu/layout",
 
@@ -236,8 +232,7 @@ local EN = {
     ["三格状态"] = "Humidity / wind / AQI",
     ["月历"] = "Month calendar",
     ["侧栏三合一"] = "Side panel",
-    -- 以下 8 条是尚未上线的组件名（先备好译文，组件落地即可直接用）。
-    -- 它们暂时不会出现在代码里，i18n_check.py 会报「表内未使用」——属预期，勿删。
+    -- 组件名：与 COMPONENTS 注册表里的 label 对应，缺译文时菜单会显示中文键。
     ["今日+三日"] = "Today + 3 days",
     ["纯天气"] = "Weather only",
     ["大字时钟"] = "Big clock",
@@ -247,7 +242,7 @@ local EN = {
     ["空气明细"] = "Air quality",
     ["电量网络"] = "Battery & WiFi",
 
-    -- v2.45 新组件用到的短标签（预报 / 空气明细 / 日月 / 在读卡 / 电量网络）
+    -- 各组件的短标签（预报 / 空气明细 / 日月 / 在读卡 / 电量网络）
     ["首要"] = "Main",
     ["白昼"] = "Daylight",
     ["月相"] = "Moon",
@@ -259,26 +254,26 @@ local EN = {
     ["网络"] = "Network",
     ["未开启"] = "Wi-Fi off",
     ["充电中"] = "Charging",
-    -- v3.22 电量网络脚注：剩余时长与充满时长（单位走 T()，整句不拼成键）
+    -- 电量网络脚注的时长单位（走 T()，整句不拼成键）
     ["剩余"] = "Left",
     ["分"] = "m",
     ["小时"] = "h",
     ["天"] = "d",
+    -- 估算时长前缀，与 sysfs 实测值区分
+    ["约"] = "about ",
     ["在读"] = "Now reading",
     ["暂无在读"] = "No book open",
     ["作者"] = "by",
-    -- v2.61 在读卡扩展成读书仪表盘：头部相对时间 + 三栏统计。
-    -- 「天前读过」这类整句走 TL() 二选一（英文语序不同，查表拼不出来），
-    -- 这里只放三栏的短标签。
+    -- 在读卡三栏统计的短标签。「天前读过」这类整句走 TL() 二选一（英文语序不同），
+    -- 不靠查表拼。
     ["今天读过"] = "Read today",
     ["昨天读过"] = "Read yesterday",
     ["累计"] = "Total",
     ["平均速度"] = "Pace",
     ["还要读"] = "Left",
 
-    -- 倒数日 / 待办（v2.47）
-    -- 「还有」「已过」只用在中文侧拼「还有 23 天」；英文的语序不同（in 23 days /
-    -- 23 days ago），由下面的 relDays()/preDays() 直接出整句，不靠这两条拼。
+    -- 倒数日 / 待办：「还有」「已过」只用于中文拼「还有 23 天」；英文语序不同，
+    -- 由 relDays()/preDays() 直接出整句。
     ["倒数日"] = "Countdown",
     ["待办"] = "To-do",
     ["页脚手势提示"] = "Footer gesture hints",
@@ -360,9 +355,8 @@ local cached_lang
 --- 读设置。auto 时跟随 KOReader：显式设成中文 → zh，显式设成其他语言 → en，
 --- 未设置（"C"）→ zh。第三条是刻意的：设备语言没设过时不能突然变英文。
 local function detect()
-    -- 注意：KOReader 的 gettext 模块本身是**可调用对象**（table + __call），
-    -- 而桩件里它是个普通函数。所以这里不能直接 gt.current_lang，
-    -- 必须 pcall 取字段并校验类型，否则桩件一加载就 "attempt to index a function value"。
+    -- gettext 在 KOReader 里是 table + __call，桩件里是普通函数；
+    -- 用 pcall 取字段并校验类型，避免对函数取索引报错。
     local cur = "C"
     local ok, gt = pcall(require, "gettext")
     if ok and gt then
