@@ -218,7 +218,7 @@ end
 -- 版本号：显示在菜单「使用说明」那一项上。改动行为后一定同步改这里，
 -- 上机时一眼就能确认「装的到底是不是刚改的这份」（避免文件没覆盖到、
 -- 或者覆盖了但 KOReader 没重启，还在跑内存里的旧模块）。
-local DASHBOARD_VERSION = "3.23"
+local DASHBOARD_VERSION = "3.24"
 
 -- 唤醒宽限期：刚醒来的这几秒里先不拉天气。http.TIMEOUT 是 20 秒，三个接口
 -- 外加 LuaSec/socket.http 双通道，最坏能同步卡住一两分钟；而休眠之后天气必然过期，
@@ -927,14 +927,23 @@ function Dashboard:init()
     self:installSoftRefreshHook()
     self:installSoftImpHook()
     self.cache = LuaSettings:open(DataStorage:getSettingsDir() .. "/dashboard_cache.lua")
+    -- 插件加载极早期 G_reader_settings 可能还没就绪，读城市要兜住；
+    -- 读不到就按默认城市（北京）判定，绝不因为缓存比对把 init 搞崩。
+    local city_name
+    pcall(function() city_name = self:getCityName() end)
+    city_name = city_name or CityData.cities[1].name
     local cached = self.cache:readSetting("weather")
     -- source 标记用于识别旧版 Open-Meteo 缓存（WMO 代码），避免用错代码表；
-    -- 新版降级路径同样用和风编号，所以两种来源的缓存都能直接用
-    if type(cached) == "table" and (cached.source == "qweather" or cached.source == "open-meteo") then
+    -- 新版降级路径同样用和风编号，所以两种来源的缓存都能直接用。
+    -- v3.24：缓存绑定 city。城市与当前不符（含旧版无 city 字段）一律视为过期，
+    -- 不载入以免换城市后拉取失败时静默把旧城市天气当成新城市显示；
+    -- 首次开板（open）会无条件重新拉取并写回带 city 的新缓存。
+    if type(cached) == "table" and (cached.source == "qweather" or cached.source == "open-meteo")
+        and cached.city == city_name then
         self.weather = cached
     end
     local air = self.cache:readSetting("air")
-    if type(air) == "table" then
+    if type(air) == "table" and air.city == city_name then
         self.air = air
     end
     -- 版式方向不在这里处理：打开看板时（open）才按设置旋转屏幕，
@@ -1911,6 +1920,11 @@ end
 --- 只改天气的城市。**不再动时区**：城市与时区是两件事，选纽约不代表把时钟
 --- 也搬到纽约（人在北京看纽约天气是正常需求），时钟由「本机时区」单独管。
 function Dashboard:setCity(name)
+    -- 若切城市时正有一轮旧城市的请求在路上，fetchWeather 会因 fetching 直接返回；
+    -- 记一笔让那一轮回调结束后立刻按新城市重拉，而不是等下一个刷新间隔。
+    if name ~= self:getCityName() and self.fetching then
+        self._refetch_after_city_change = true
+    end
     G_reader_settings:saveSetting("dashboard_city", name)
     if G_reader_settings.flush then G_reader_settings:flush() end
     self:onConfigChanged()
@@ -2586,7 +2600,11 @@ function Dashboard:tick()
         if fails > 0 then
             interval = math.min(interval * 2 ^ math.min(fails, 4), FETCH_BACKOFF_MAX)
         end
-        if wall - last >= interval then
+        -- 缓存里的城市与当前城市不符（例如外部改了设置，或上一轮切城市没拉成）：
+        -- 视为过期，不受刷新间隔限制，立刻补拉一次。
+        local city_mismatch = self.weather and self.weather.city
+            and self.weather.city ~= self:getCityName()
+        if wall - last >= interval or city_mismatch then
             self:fetchWeather()
         end
     end
@@ -6921,10 +6939,26 @@ function Dashboard:sourceShort()
     return nil
 end
 
+--- 天气数据是否过期：城市不符（旧城市缓存）或最近一次拉取失败，
+--- 页脚必须如实标注，绝不静默把旧城市的天气当作当前城市显示。
+function Dashboard:staleWeatherNote()
+    local w = self.weather
+    if not w then return nil end
+    if w.city and w.city ~= self:getCityName() then
+        return T("数据为旧城市/上次更新")
+    end
+    if self._weather_stale or (self.fetch_fails or 0) > 0 then
+        return T("数据为上次更新")
+    end
+    return nil
+end
+
 --- 页脚文案：「16:18 · 和风天气」，或（开关打开时）那串手势提示。
+--- 数据过期时在末尾追加标注，两种显示模式下都能看见。
 --- ctx 可省：桩件的断言直接调 instance:hintLine() 对文案，这时自己去取时区。
 function Dashboard:hintLine(ctx)
     local cfg = self:getConfig()
+    local stale_note = self:staleWeatherNote()
     -- 手势提示默认关（只在头几天有用），开关放 G_reader_settings 以便设备上直接切换。
     if G_reader_settings:readSetting("dashboard_show_hints") == true then
         local line = T("点按刷新 · 点卡片展开 · 上划退出 · 顶部下滑菜单 · 左右滑动换版式")
@@ -6932,6 +6966,7 @@ function Dashboard:hintLine(ctx)
             local src = self:sourceShort()
             if src then line = line .. " · " .. src end
         end
+        if stale_note then line = line .. " · " .. stale_note end
         return line
     end
     local parts = {}
@@ -6943,6 +6978,7 @@ function Dashboard:hintLine(ctx)
         local src = self:sourceShort()
         if src then parts[#parts + 1] = src end
     end
+    if stale_note then parts[#parts + 1] = stale_note end
     if #parts == 0 then return T("暂无数据") end
     return table.concat(parts, " · ")
 end
@@ -6982,6 +7018,8 @@ function Dashboard:fetchWeather(manual)
         local called, online = pcall(function() return NetworkMgr:isOnline() end)
         if called and not online then
             self.fetching = false
+            self._weather_stale = true
+            self._refetch_after_city_change = nil
             if manual then
                 UIManager:show(InfoMessage:new{
                     text = T("当前未连接网络。接入 WiFi 后会自动重试。"),
@@ -7039,10 +7077,13 @@ function Dashboard:fetchWeather(manual)
         end
 
         if weather then
+            -- 缓存绑定当前城市：启动/切城市时据此判定过期，失败时页脚也能如实标注
+            weather.city = city.name
             self.weather = weather
             self.cache:saveSetting("weather", self.weather)
         end
         if air then
+            air.city = city.name
             self.air = air
             self.cache:saveSetting("air", self.air)
         end
@@ -7051,8 +7092,10 @@ function Dashboard:fetchWeather(manual)
         -- 失败计数喂给 tick 做退避：接口挂掉时不能仍按 5 分钟一轮猛冲
         if weather or air then
             self.fetch_fails = 0
+            self._weather_stale = false
         else
             self.fetch_fails = (self.fetch_fails or 0) + 1
+            self._weather_stale = true
             logger.warn("dashboard: 天气连续失败", self.fetch_fails, "次，下次重试将退避")
         end
 
@@ -7076,8 +7119,16 @@ function Dashboard:fetchWeather(manual)
         -- 否则一次写盘异常就让天气永久停止更新（内层 7443 那行只在正常路径执行到）。
         if not ok_cb then
             logger.warn("dashboard: 天气拉取回调异常，已强制复位 fetching", tostring(cb_err))
+            self.fetch_fails = (self.fetch_fails or 0) + 1
+            self._weather_stale = true
         end
         self.fetching = false
+        -- 这轮请求期间用户换了城市：旧城市的结果已落盘，立刻按新城市补拉一次，
+        -- 不等下一个刷新间隔（页脚这段时间会标「数据为旧城市/上次更新」）。
+        if self._refetch_after_city_change then
+            self._refetch_after_city_change = nil
+            self:fetchWeather()
+        end
     end)
 end
 

@@ -4403,6 +4403,144 @@ do
     EVENTS[#EVENTS + 1] = string.format("== 一次重排只建 %d 棵树（buildZone 调用 %d 次） ==", calls / 3, calls)
 end
 
+-- ============ v3.24：天气缓存绑定城市、过期强制补拉与页脚标注 ============
+;(function()
+    local function fail(msg)
+        print("[FAIL] " .. msg)
+        os.exit(1)
+    end
+    local cur = instance:getCityName()
+    -- 前面的多语言用例把 weather 换成了不含 city 的手工假表，这里主动拉一轮验证写回
+    local saved_weather = instance.weather
+    local saved_air = instance.air
+    local ok_f, err_f = pcall(function() instance:fetchWeather(true) end)
+    if not ok_f then fail("fetchWeather 异常：" .. tostring(err_f)) end
+    if not instance.weather or instance.weather.city ~= cur then
+        fail("fetchWeather 成功后 weather.city 未写入当前城市：" .. tostring(cur)
+            .. "，实际 city=" .. tostring(instance.weather and instance.weather.city))
+    end
+    if not instance.air or instance.air.city ~= cur then
+        fail("fetchWeather 成功后 air.city 未写入当前城市：" .. tostring(cur))
+    end
+
+    local saved_fails = instance.fetch_fails
+    local saved_stale = instance._weather_stale
+    local saved_hints = G_reader_settings:readSetting("dashboard_show_hints")
+    G_reader_settings:saveSetting("dashboard_show_hints", false)
+    instance.fetch_fails = 0
+    instance._weather_stale = false
+
+    -- 城市不符：页脚标「数据为旧城市/上次更新」（两种页脚模式都要标）
+    instance.weather = { ts = os.time(), source = "qweather", city = "另一座城市" }
+    if not instance:hintLine(nil):find("数据为旧城市/上次更新", 1, true) then
+        fail("城市不符时页脚未标注旧城市：" .. tostring(instance:hintLine(nil)))
+    end
+    G_reader_settings:saveSetting("dashboard_show_hints", true)
+    if not instance:hintLine(nil):find("数据为旧城市/上次更新", 1, true) then
+        fail("手势提示开启时页脚未标注旧城市")
+    end
+    G_reader_settings:saveSetting("dashboard_show_hints", false)
+
+    -- 城市一致但拉取失败/离线：页脚标「数据为上次更新」，不误报旧城市
+    instance.weather = { ts = os.time(), source = "qweather", city = cur }
+    instance.fetch_fails = 1
+    local line = instance:hintLine(nil)
+    if not line:find("数据为上次更新", 1, true) or line:find("数据为旧城市", 1, true) then
+        fail("拉取失败时页脚标注不准确：" .. tostring(line))
+    end
+    instance.fetch_fails = 0
+    instance._weather_stale = true
+    if not instance:hintLine(nil):find("数据为上次更新", 1, true) then
+        fail("离线时页脚未标注上次更新")
+    end
+
+    -- tick：城市不符时无视刷新间隔，立刻补拉
+    local saved_shown = instance.shown
+    local saved_root = instance.root
+    local saved_ss = Device.screen_saver_mode
+    local saved_own = instance.screensaver_owned
+    local saved_menu = instance.menu_open
+    local saved_last_tick = instance._last_tick_ts
+    local saved_resume = instance._resume_ts
+    local saved_last_fetch = instance.last_fetch_ts
+    local saved_power = _G.STUB_POWERD.capacity
+    instance.shown = true
+    instance.root = instance.root or {}
+    Device.screen_saver_mode = false
+    instance.screensaver_owned = false
+    instance.menu_open = false
+    instance._last_tick_ts = os.time()
+    _G.STUB_POWERD.capacity = 80
+    instance.weather = { ts = os.time(), source = "qweather", city = "另一座城市" }
+    instance.fetch_fails = 0
+    instance._weather_stale = false
+    instance.last_fetch_ts = os.time()
+    instance._resume_ts = nil
+    local orig_fetch = instance.fetchWeather
+    local called = false
+    instance.fetchWeather = function() called = true end
+    local ok_tick, err_tick = pcall(function() instance:tick() end)
+    instance.fetchWeather = orig_fetch
+    instance.shown = saved_shown
+    instance.root = saved_root
+    Device.screen_saver_mode = saved_ss
+    instance.screensaver_owned = saved_own
+    instance.menu_open = saved_menu
+    instance._last_tick_ts = saved_last_tick
+    instance._resume_ts = saved_resume
+    instance.last_fetch_ts = saved_last_fetch
+    _G.STUB_POWERD.capacity = saved_power
+    if not ok_tick or not called then
+        fail("tick 遇城市不符未强制拉取：" .. tostring(err_tick))
+    end
+
+    -- 切城市时正在拉取：记补拉标记，等旧请求结束再按新城市补拉
+    local orig_city = G_reader_settings:readSetting("dashboard_city")
+    instance.fetching = true
+    instance:setCity("上海")
+    if not instance._refetch_after_city_change then
+        fail("拉取期间切城市未记录补拉标记")
+    end
+    instance.fetching = false
+    instance._refetch_after_city_change = nil
+    if orig_city == nil then
+        G_reader_settings:delSetting("dashboard_city")
+    else
+        G_reader_settings:saveSetting("dashboard_city", orig_city)
+    end
+
+    -- init：旧版无 city / 异城缓存不载入；同城市缓存载入
+    local cache = LuaSettings:open(DataStorage:getSettingsDir() .. "/dashboard_cache.lua")
+    local saved_cached_w = cache:readSetting("weather")
+    local saved_cached_a = cache:readSetting("air")
+    cache:saveSetting("weather", { ts = os.time(), source = "qweather", temp = 12 })
+    local fresh = plugin:new{}
+    local ok_i, err_i = pcall(function() fresh:init() end)
+    if not ok_i then fail("新实例 init 失败：" .. tostring(err_i)) end
+    if fresh.weather ~= nil then fail("启动载入了旧版无 city 缓存，应视为过期") end
+    cache:saveSetting("weather", { ts = os.time(), source = "qweather", temp = 12,
+        city = fresh:getCityName() })
+    local fresh2 = plugin:new{}
+    local ok_i2, err_i2 = pcall(function() fresh2:init() end)
+    if not ok_i2 then fail("新实例 init2 失败：" .. tostring(err_i2)) end
+    if not fresh2.weather or fresh2.weather.city ~= fresh2:getCityName() then
+        fail("启动未载入同城市缓存")
+    end
+    cache:saveSetting("weather", saved_cached_w)
+    cache:saveSetting("air", saved_cached_a)
+
+    instance.weather = saved_weather
+    instance.air = saved_air
+    instance.fetch_fails = saved_fails
+    instance._weather_stale = saved_stale
+    if saved_hints == nil then
+        G_reader_settings:delSetting("dashboard_show_hints")
+    else
+        G_reader_settings:saveSetting("dashboard_show_hints", saved_hints)
+    end
+    EVENTS[#EVENTS + 1] = "== v3.24：缓存 city 校验 / 强制补拉 / 页脚过期标注 =="
+end)()
+
 print("---------- 事件序列 ----------")
 for _, e in ipairs(EVENTS) do print(e) end
 
